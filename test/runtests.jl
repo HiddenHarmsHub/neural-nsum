@@ -407,6 +407,18 @@ end
     @test minimum(sbc_uniformity(sbc_ranks(Θs, overconf), 200).p) < 1e-6
 end
 
+@testset "OOD reference: calibrated in distribution, flags outliers" begin
+    T = randn(Xoshiro(1), 5, 2000) .* [1, 2, 3, 1, 1]
+    ref = ood_reference(T)
+    fresh = randn(Xoshiro(2), 5, 1000) .* [1, 2, 3, 1, 1]
+    pct = ood_percentile(ref, fresh)
+    @test abs(mean(pct) - 0.5) < 0.05                 # uniform for in-distribution data
+    @test mean(pct .> 0.99) < 0.03
+    @test ood_percentile(ref, [0.0, 0, 0, 0, 0]) < 0.05
+    @test ood_percentile(ref, [8.0, 0, 0, 0, 0]) > 0.99
+    @test_throws ErrorException ood_reference(randn(5, 10))
+end
+
 @testset "prefetcher: same stream as plain simulation, separate validation, errors surface" begin
     d = toy_design(n = 60, cluster_size = 10)
     prior = default_sim_prior()

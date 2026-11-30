@@ -166,3 +166,56 @@ function tarp(Θ::AbstractMatrix, draws::AbstractVector; scale = vec(std(Θ; dim
     ecp = [mean(f .< α) for α in αs]
     (αs = collect(αs), ecp, max_dev = maximum(abs.(ecp .- αs)))
 end
+
+# ---------------------------------------------------------------------------
+# Out-of-distribution (OOD) checks in a summary space
+# ---------------------------------------------------------------------------
+
+"""
+    OODReference
+
+Mahalanobis reference for data sets in a summary space: centre μ and inverse
+covariance W, fitted on one half of a reference sample (prior-predictive
+summaries). Also the sorted squared distances of the other half, which
+calibrate a percentile without in-sample optimism.
+"""
+struct OODReference
+    μ::Vector{Float64}
+    W::Matrix{Float64}
+    ref::Vector{Float64}
+end
+
+"""
+    ood_reference(T; shrink = 0.1) -> OODReference
+
+`T` is r × m: one column of summaries per prior-predictive data set. The
+covariance is shrunk towards its diagonal, (1 − shrink)·S + shrink·diag(S), so
+it stays invertible when r is large relative to m.
+"""
+function ood_reference(T::AbstractMatrix; shrink::Real = 0.1)
+    m = size(T, 2)
+    m >= 20 || error("need at least 20 reference data sets")
+    h = m ÷ 2
+    F = Float64.(T[:, 1:h]); H = Float64.(T[:, (h + 1):end])
+    μ = vec(mean(F; dims = 2))
+    S = cov(F; dims = 2)
+    D = Diagonal(diag(S))
+    Ss = (1 - shrink) .* S .+ shrink .* D + 1e-8 * I
+    W = inv(Symmetric(Matrix(Ss)))
+    ref = sort([_mahal2(μ, W, c) for c in eachcol(H)])
+    OODReference(μ, Matrix(W), ref)
+end
+
+_mahal2(μ, W, t) = (x = t .- μ; dot(x, W * x))
+
+"""
+    ood_percentile(ref, t) -> Float64
+
+The fraction of held-out reference data sets that are closer to the centre
+than `t` (one summary vector, or the columns of a matrix). Values near 1 mean
+`t` is unlike the training distribution. 0.99 is the flag threshold used in
+the scripts.
+"""
+ood_percentile(r::OODReference, t::AbstractVector) =
+    searchsortedfirst(r.ref, _mahal2(r.μ, r.W, Float64.(t))) / (length(r.ref) + 1)
+ood_percentile(r::OODReference, T::AbstractMatrix) = [ood_percentile(r, c) for c in eachcol(T)]

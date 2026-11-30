@@ -1,0 +1,48 @@
+# Tiny ESPHS-design smoke test for scripts/20_rwanda.jl and scripts/21_misspec.jl (CPU, minutes). Not a result.
+name = "smoke_esphs_standard"
+
+[model]
+type = "StandardNSUM"
+
+[design]
+type = "esphs"
+
+[prior]
+type = "esphs_sim_prior"
+
+[network]
+nested = true
+weighted = false
+width = 16
+depth = 2
+h1 = 8
+h2 = 8
+summary_dim = 8
+
+[nbe]
+seed = 1000
+K = 256
+K_val = 64
+epochs = 1
+batchsize = 32
+stopping_epochs = 5
+learning_rate = 1e-3
+
+[npe]
+enabled = true
+seed = 2000
+dstar = 8
+num_coupling_layers = 2
+K = 256
+K_val = 64
+epochs = 1
+batchsize = 32
+stopping_epochs = 5
+learning_rate = 1e-3
+
+[assess]
+seed = 777
+N_test = 64
+npe_draws = 200
+members = 1
+N_hmc = 0

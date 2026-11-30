@@ -454,3 +454,14 @@ function posterior_draws(npe, b::ARDBatch, prior::NSUMPrior, N::Int; use_gpu::Bo
            end for (e, Nj) in zip(members, Ns)]
     [from_unbounded(T, Float64.(reduce(hcat, (p[j] for p in per)))) for j in 1:numobs(b)]
 end
+
+"""
+    summary_features(nbe, b::ARDBatch; chunk = 128, use_gpu = false) -> r × m
+
+The learned summary statistics t(Z) of each data set: the output of the NBE's
+summary network (`nbe.network[1]`). Used for out-of-distribution checks.
+"""
+function summary_features(est::SharedQuantileEstimator, b::ARDBatch; chunk::Int = 128, use_gpu::Bool = false)
+    summ = est.network[1]
+    reduce(hcat, [Float64.(_apply(summ, getobs(b, collect(r)), use_gpu)) for r in Iterators.partition(1:numobs(b), chunk)])
+end

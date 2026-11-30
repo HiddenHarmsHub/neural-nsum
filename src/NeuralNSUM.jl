@@ -71,10 +71,11 @@ export encode, ExpertConfig, expert_summaries, expert_names, ARDBatch, ard_batch
        build_summary_network, build_quantile_estimator, build_npe, build_posterior_estimator,
        DEFAULT_PROBS, make_sampler, make_simulator, simulate_test_set,
        train_quantile_estimator, train_npe,
-       posterior_quantiles, posterior_quantiles_batch, posterior_draws
+       posterior_quantiles, posterior_quantiles_batch, posterior_draws, summary_features
 # assessment
 export central_levels, interval_at, coverage_summary, binned_coverage, point_metrics,
-       contraction, sbc_ranks, sbc_uniformity, tarp, draws_to_quantiles
+       contraction, sbc_ranks, sbc_uniformity, tarp, draws_to_quantiles,
+       OODReference, ood_reference, ood_percentile
 # experiment configs and trained members
 export load_experiment, model_dir, build_nbe_from_config, build_npe_from_config,
        save_member, load_member, load_members

@@ -1,0 +1,58 @@
+# Network-size / budget sweep on the positive control (see scripts/13_sweep_summary.jl).
+# Identical to pc_standard_sub500 except the [network] size and [nbe] K; one member,
+# NBE only, and the same test set, so it reuses pc_standard_sub500's HMC fits.
+# Positive control (G2): well-specified standard Poisson NSUM at a 500-respondent
+# ESPHS subdesign (whole clusters). HMC (baselines/hmc_standard.jl) fits exactly
+# this model, so the neural estimators must match its coverage and come close to
+# its width. Run scripts/12_hmc.jl on the same test set.
+name = "pc_sweep_M_K2x"
+
+[model]
+type = "StandardNSUM"
+count = "poisson"
+
+[design]
+type = "esphs_subdesign"
+n = 500
+seed = 20261204
+
+[prior]
+type = "esphs_sim_prior"
+
+[network]
+nested = false         # flat DeepSet: the model has no cluster structure
+weighted = false       # simulators ignore design weights; see src/estimators.jl
+width = 128
+depth = 2
+h1 = 64
+h2 = 64
+summary_dim = 64
+
+[nbe]
+seed = 1000            # member m uses seed + m (initialisation) and seed + 1000m (simulation)
+K = 100000
+K_val = 2000
+epochs = 100           # cosine-annealed learning rate over this many epochs
+batchsize = 64
+stopping_epochs = 10
+learning_rate = 5e-4
+
+[npe]
+enabled = false
+seed = 2000
+dstar = 10
+num_coupling_layers = 6
+K = 50000
+K_val = 2000
+epochs = 60
+batchsize = 64
+stopping_epochs = 10
+learning_rate = 5e-4
+
+[assess]
+seed = 777             # test set: fixed across members, machines and methods
+N_test = 1000
+npe_draws = 1000
+members = 1
+N_hmc = 200
+hmc_from = "pc_standard_sub500"   # reuse its HMC fits (same test set)

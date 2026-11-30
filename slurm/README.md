@@ -46,6 +46,26 @@ Or step by step:
 
 Resubmit a single failed member with `sbatch --array=<m> slurm/train.sbatch <config>`.
 
+## 3. Size and budget sweep (with the positive control)
+
+```bash
+GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh pc_standard_sub500 --hmc   # note the HMC array job id it prints
+GPU_OPTS="..." CPU_OPTS="..." HMC_JOB=<hmc jobid> slurm/submit_sweep.sh
+```
+
+This trains one member of each `pc_sweep_*` config (S, M, L and XL networks; M with 2× and 4× the
+per-epoch budget), assesses each against the positive control's HMC fits, and writes
+`results/sweep/` (table, figure and summary).
+
+## 4. Analyses on trained ESPHS-design ensembles
+
+```bash
+sbatch -A <account> -p <gpu-partition> slurm/analysis.sbatch scripts/20_rwanda.jl     # ESPHS estimates, OOD, forest plot
+sbatch -A <account> -p <gpu-partition> slurm/analysis.sbatch scripts/21_misspec.jl    # misspecification matrix
+```
+
+Both default to the five ladder configs and skip any that are not trained yet.
+
 ## Suggested order
 
 1. `pc_standard_sub500 --hmc`: the positive control. If the NBE cannot match

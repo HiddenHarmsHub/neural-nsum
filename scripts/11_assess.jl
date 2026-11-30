@@ -23,6 +23,7 @@
 # calibration.png and summary.md.
 
 using NeuralNSUM, Random, Statistics, DataFrames, Printf, BSON
+using NeuralEstimators: quantileloss
 using CUDA
 using CairoMakie
 
@@ -50,6 +51,14 @@ t_nbe = @elapsed Q = posterior_quantiles_batch(nbes, batch, ex.prior; use_gpu = 
 cov_nbe = coverage_summary(Θ, Q, probs; names, prior_q)
 cov_nbe.estimator .= "NBE"
 println("NBE inference: $(round(1000t_nbe / N; digits = 2)) ms per data set (ensemble of $(length(nbes)))")
+
+# test-set quantile loss on the unbounded scale (the training loss), for the ensemble and each member
+Ub = Float32.(to_unbounded(BoundedTransform(ex.prior), Θ))
+qraw(e) = reduce(hcat, [NeuralNSUM._apply(e, NeuralNSUM.getobs(batch, collect(r)), USE_GPU) for r in Iterators.partition(1:N, 128)])
+raws = [qraw(e) for e in nbes]
+scores = DataFrame(estimator = vcat("NBE ensemble", ["NBE member $m" for m in eachindex(nbes)]),
+                   quantile_loss = vcat(Float64(quantileloss(sum(raws) ./ length(raws), Ub, nbes[1].probs)),
+                                        [Float64(quantileloss(r, Ub, nbes[1].probs)) for r in raws]))
 
 members = vcat([begin
     Qm = posterior_quantiles_batch(e, batch, ex.prior; use_gpu = USE_GPU)
@@ -93,7 +102,8 @@ end
 
 # ---- HMC comparison ------------------------------------------------------------------
 hmc_cmp = DataFrame()
-hdir = normpath(joinpath(@__DIR__, "..", "output", "hmc", ex.name))
+# configs that share a test set (same model, design, prior and assess seed) can reuse HMC fits
+hdir = normpath(joinpath(@__DIR__, "..", "output", "hmc", get(a, "hmc_from", ex.name)))
 if isdir(hdir)
     res = Dict{Int, Any}()
     for f in filter(endswith(".bson"), readdir(hdir))
@@ -151,6 +161,7 @@ npe_pass = isempty(npes) ? missing : (v_npe.pass && sbc_ok && tarp_ok)
 # ---- write --------------------------------------------------------------------------
 write_results(joinpath(OUT, "coverage.csv"), vcat(cov_nbe, cov_npe; cols = :union); seed = a["seed"], config = cfg)
 write_results(joinpath(OUT, "binned_coverage.csv"), binned; seed = a["seed"], config = cfg)
+write_results(joinpath(OUT, "scores.csv"), scores; seed = a["seed"], config = cfg)
 write_results(joinpath(OUT, "members.csv"), members; seed = a["seed"], config = cfg)
 isempty(sbc) || write_results(joinpath(OUT, "sbc.csv"), sbc; seed = a["seed"], config = cfg)
 isnothing(tarp_res) || write_results(joinpath(OUT, "tarp.csv"), DataFrame(alpha = tarp_res.αs, ecp = tarp_res.ecp); seed = a["seed"], config = cfg)

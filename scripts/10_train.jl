@@ -13,7 +13,7 @@
 #   output/models/<config>/member_<m>/{nbe,npe}_checkpoints/          NeuralEstimators checkpoints and loss curves
 #   output/models/<config>/member_<m>/train.toml                      provenance, timings, final losses
 
-using NeuralNSUM, Random, Statistics, Flux, TOML, Dates
+using NeuralNSUM, Random, Statistics, Flux, TOML, Dates, BSON
 using CUDA
 using NeuralEstimators: quantileloss
 
@@ -80,5 +80,20 @@ meta["threads"] = Threads.nthreads()
 meta["gpu"] = USE_GPU ? CUDA.name(CUDA.device()) : "none"
 meta["minutes"] = Dict("pilot" => t_pilot / 60, "nbe" => t_nbe / 60, "npe" => t_npe / 60)
 meta["nbe_heldout_quantile_loss"] = Float64(heldout)
+# training curves written by NeuralEstimators: rows are [train val], row 1 is the initial risk
+function curve_stats(path, minutes)
+    f = joinpath(path, "loss_per_epoch.bson")
+    isfile(f) || return Dict{String, Any}()
+    L = BSON.load(f)[:loss_per_epoch]
+    ep = size(L, 1) - 1
+    Dict("epochs_run" => ep, "best_val_loss" => Float64(minimum(L[:, 2])),
+         "final_train_loss" => Float64(L[end, 1]), "minutes_per_epoch" => ep > 0 ? minutes / ep : NaN)
+end
+meta["nbe_params"] = sum(length, Flux.trainables(nbe))
+meta["nbe_curve"] = curve_stats(joinpath(dir, "nbe_checkpoints"), t_nbe / 60)
+if !isnothing(npe)
+    meta["npe_params"] = sum(length, Flux.trainables(npe))
+    meta["npe_curve"] = curve_stats(joinpath(dir, "npe_checkpoints"), t_npe / 60)
+end
 open(io -> TOML.print(io, meta), joinpath(dir, "train.toml"), "w")
 println("Saved member $MEMBER to $dir (held-out quantile loss $(round(heldout; digits = 4)))")
