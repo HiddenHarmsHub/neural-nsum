@@ -1,3 +1,24 @@
+# NeuralNSUM
+
+Simulation-based neural inference for aggregated relational data (ARD) and the
+Network Scale-Up Method. The project is a Julia package (`src/`), with experiment
+scripts (`scripts/`), baselines (`baselines/`, `R/`) and tests (`test/`).
+
+```bash
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+julia --project=. -t 4 -e 'include("test/runtests.jl")'      # unit tests (~3 min)
+julia --project=. -t 8 scripts/00_timing.jl                   # simulation cost per data set
+julia --project=. -t 8 scripts/01_esphs_signatures.jl         # ESPHS signature checks → results/signatures/
+Rscript R/rwanda_basic_nsum.R                                 # basic NSUM benchmark (weighted, fixed)
+```
+
+`legacy/` holds the code exactly as used for the submitted manuscript. The rest of
+this README documents that legacy pipeline. Its scripts are now under `legacy/`
+rather than `src/`. See `CLAUDE.md` for the known issues in the legacy code and how
+the package fixes them.
+
+---
+
 # Code supplement
 
 This is the code supplement to *A Neural Estimation Framework for
@@ -21,7 +42,7 @@ code_supplement/
 ├── data/
 │   ├── networkreporting_survey.csv     Rwanda ARD survey
 │   └── networkreporting_knownpop.csv   known-population sizes
-└── src/
+└── legacy/
     ├── nsum_functions.jl                 priors, encoding, interval-NBE constructor
     ├── sbm_nsum.jl                       stochastic block model simulator
     ├── latent_nsum.jl                    latent-space simulator
@@ -81,10 +102,10 @@ Each trains a permutation-invariant DeepSets quantile estimator on
 Each script takes ~25 minutes on a single CPU core.
 
 ```bash
-julia --project=. src/train_standard_intnbe.jl
-julia --project=. src/train_sbm_intnbe.jl
-julia --project=. src/train_latent_intnbe.jl
-julia --project=. src/train_recall_intnbe.jl
+julia --project=. legacy/train_standard_intnbe.jl
+julia --project=. legacy/train_sbm_intnbe.jl
+julia --project=. legacy/train_latent_intnbe.jl
+julia --project=. legacy/train_recall_intnbe.jl
 ```
 
 Outputs: `output/models/nsum_intnbe_{standard,sbm,latent,recall}_state.bson`.
@@ -97,9 +118,9 @@ them, writes a coverage summary CSV, and saves a five-panel scatter
 plot of true versus predicted with 95% PI error bars.
 
 ```bash
-MODEL=sbm    julia --project=. src/eval_intnbe.jl
-MODEL=latent julia --project=. src/eval_intnbe.jl
-MODEL=recall julia --project=. src/eval_intnbe.jl
+MODEL=sbm    julia --project=. legacy/eval_intnbe.jl
+MODEL=latent julia --project=. legacy/eval_intnbe.jl
+MODEL=recall julia --project=. legacy/eval_intnbe.jl
 ```
 
 Outputs: `output/intnbe/intnbe_summary_<model>.csv` and
@@ -112,7 +133,7 @@ under the training prior and two graded misspecifications (wider and
 broad). Takes a few seconds total.
 
 ```bash
-julia --project=. src/eval_intnbe_ood.jl
+julia --project=. legacy/eval_intnbe_ood.jl
 ```
 
 Outputs: `output/intnbe_ood/coverage_table.{csv,tex}` plus per-run raw
@@ -130,7 +151,7 @@ and writes `output/mcmc_nbe_comparison/raw_<model>_slab<k>.csv`.
 # 40 invocations total: standard, sbm, latent, recall × slabs 0..9
 for MODEL in standard sbm latent recall; do
   for SLAB in 0 1 2 3 4 5 6 7 8 9; do
-    julia --project=. src/compare_mcmc_nbe.jl $MODEL $SLAB
+    julia --project=. legacy/compare_mcmc_nbe.jl $MODEL $SLAB
   done
 done
 ```
@@ -141,7 +162,7 @@ parallelism, dispatch each `(MODEL, SLAB)` pair as a separate job.
 After all 40 slabs finish, assemble the headline table:
 
 ```bash
-julia --project=. src/aggregate_mcmc_nbe_comparison.jl
+julia --project=. legacy/aggregate_mcmc_nbe_comparison.jl
 ```
 
 Outputs: `output/mcmc_nbe_comparison/coverage_table.{csv,tex}` and
@@ -152,7 +173,7 @@ A faster pipeline check (single dataset, 1 chain × 200 samples,
 ~3 minutes) is provided as `smoketest_mcmc_nbe.jl`:
 
 ```bash
-julia --project=. src/smoketest_mcmc_nbe.jl sbm
+julia --project=. legacy/smoketest_mcmc_nbe.jl sbm
 ```
 
 ### 5. Rwanda application (Figure 1, Table 2)
@@ -163,9 +184,9 @@ simulators, then applied to the real survey. Each training takes
 1.5–2.5 hours on 8 CPU cores.
 
 ```bash
-julia --project=. src/analyze_rwanda_intnbe_sbm.jl
-julia --project=. src/analyze_rwanda_intnbe_latent.jl
-julia --project=. src/analyze_rwanda_intnbe_recall.jl
+julia --project=. legacy/analyze_rwanda_intnbe_sbm.jl
+julia --project=. legacy/analyze_rwanda_intnbe_latent.jl
+julia --project=. legacy/analyze_rwanda_intnbe_recall.jl
 ```
 
 Outputs: `output/rwanda/intnbe_summary_{sbm,latent,recall}.csv` and
@@ -174,7 +195,7 @@ Outputs: `output/rwanda/intnbe_summary_{sbm,latent,recall}.csv` and
 The basic NSUM benchmark column requires the R script:
 
 ```bash
-Rscript src/rwanda_basic_nsum.R
+Rscript legacy/rwanda_basic_nsum.R
 ```
 
 Output: `output/rwanda/basic_nsum_estimates.csv`.
@@ -182,7 +203,7 @@ Output: `output/rwanda/basic_nsum_estimates.csv`.
 Finally, build the comparison table and figure:
 
 ```bash
-julia --project=. src/plot_rwanda_intnbe_comparison.jl
+julia --project=. legacy/plot_rwanda_intnbe_comparison.jl
 ```
 
 Outputs: `output/rwanda/intnbe_comparison_table.{csv,tex}` and

@@ -1,0 +1,13 @@
+julia = "1.12.6"
+threads = 8
+commit = "b089b60-dirty"
+time = "2026-11-30T11:49:53.335"
+seed = 20261130
+
+[config]
+missing = "drop"
+weights = "unweighted"
+nboot = 1999
+nperm = 1999
+topcode = "none"
+nsim = 500

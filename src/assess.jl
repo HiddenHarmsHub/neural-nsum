@@ -1,0 +1,117 @@
+# Calibration diagnostics for quantile, interval and posterior-draw estimators.
+
+"""
+    central_levels(probs) -> Vector of (level, lo_index, hi_index)
+
+The central-interval levels that the quantile grid `probs` supports. For
+example, the default grid gives 50/80/90/95%.
+"""
+function central_levels(probs::AbstractVector)
+    out = Tuple{Float64, Int, Int}[]
+    for (i, p) in enumerate(probs)
+        p < 0.5 || continue
+        j = findfirst(q -> isapprox(q, 1 - p; atol = 1e-6), probs)
+        isnothing(j) || push!(out, (round(1 - 2 * Float64(p); digits = 4), i, j))
+    end
+    sort(out; by = first)
+end
+
+"""
+    interval_at(Q, probs, level) -> (lo, hi)
+
+For quantile arrays `Q` of size d × T × m, returns d × m matrices of interval
+endpoints at the given central level.
+"""
+function interval_at(Q::AbstractArray{<:Real, 3}, probs, level::Real)
+    lv = central_levels(probs)
+    k = findfirst(x -> isapprox(x[1], level; atol = 1e-6), lv)
+    isnothing(k) && error("level $level not supported by probs $probs")
+    _, i, j = lv[k]
+    Q[:, i, :], Q[:, j, :]
+end
+
+"""
+    coverage_summary(Θ, Q, probs; names, prior_q = nothing) -> DataFrame
+
+`Θ` holds the true values (d × m) and `Q` the estimated quantiles (d × T × m).
+For each parameter and each supported central level, returns:
+- the empirical coverage
+- its Monte Carlo standard error sqrt(c(1 − c)/m)
+- the mean interval width
+- the posterior contraction 1 − width/prior width, if `prior_q` (d × T prior
+  quantiles on the same grid) is given
+
+It also returns the point metrics of the median.
+"""
+function coverage_summary(Θ::AbstractMatrix, Q::AbstractArray{<:Real, 3}, probs;
+                          names = ["θ$i" for i in 1:size(Θ, 1)], prior_q = nothing)
+    m = size(Θ, 2)
+    rows = NamedTuple[]
+    imed = findfirst(p -> isapprox(p, 0.5; atol = 1e-6), probs)
+    for (lvl, i, j) in central_levels(probs), r in axes(Θ, 1)
+        lo, hi = Q[r, i, :], Q[r, j, :]
+        c = mean(lo .<= Θ[r, :] .<= hi)
+        w = mean(hi .- lo)
+        pw = isnothing(prior_q) ? NaN : prior_q[r, j] - prior_q[r, i]
+        med = isnothing(imed) ? fill(NaN, m) : Q[r, imed, :]
+        pm = point_metrics(Θ[r, :], med)
+        push!(rows, (parameter = names[r], level = lvl, coverage = c,
+                     mc_se = sqrt(c * (1 - c) / m), mean_width = w,
+                     contraction = isnan(pw) ? NaN : 1 - w / pw,
+                     bias = pm.bias, mae = pm.mae, rmse = pm.rmse, cor = pm.cor, m = m))
+    end
+    DataFrame(rows)
+end
+
+"""Bias, MAE, RMSE and Pearson correlation of point estimates `θ̂` against the truth `θ`."""
+function point_metrics(θ::AbstractVector, θ̂::AbstractVector)
+    e = θ̂ .- θ
+    (bias = mean(e), mae = mean(abs.(e)), rmse = sqrt(mean(e .^ 2)),
+     cor = all(isfinite, θ̂) ? cor(θ, θ̂) : NaN)
+end
+
+"""
+    binned_coverage(θ, lo, hi, x; nbins = 10) -> DataFrame
+
+Coverage and mean width within quantile bins of a covariate `x`, such as the
+true value or the expected total count λ_k = n E[d] p_k. Each bin also gets a
+binomial Monte Carlo standard error.
+"""
+function binned_coverage(θ::AbstractVector, lo::AbstractVector, hi::AbstractVector,
+                         x::AbstractVector; nbins::Int = 10)
+    edges = quantile(x, range(0, 1; length = nbins + 1))
+    rows = NamedTuple[]
+    for b in 1:nbins
+        idx = b == nbins ? (edges[b] .<= x .<= edges[b + 1]) : (edges[b] .<= x .< edges[b + 1])
+        k = sum(idx)
+        k == 0 && continue
+        c = mean(lo[idx] .<= θ[idx] .<= hi[idx])
+        push!(rows, (bin = b, x_mid = median(x[idx]), n = k, coverage = c,
+                     mc_se = sqrt(c * (1 - c) / k), mean_width = mean(hi[idx] .- lo[idx])))
+    end
+    DataFrame(rows)
+end
+
+"""Posterior contraction 1 − width/prior_width."""
+contraction(width, prior_width) = 1 .- width ./ prior_width
+
+"""
+    sbc_ranks(Θ, draws) -> d × m matrix of ranks
+
+`draws[j]` is the d × N matrix of posterior draws for data set j. The
+simulation-based calibration rank (Talts et al. 2018) counts the draws that
+fall below the true value.
+"""
+function sbc_ranks(Θ::AbstractMatrix, draws::AbstractVector)
+    [sum(draws[j][r, :] .< Θ[r, j]) for r in axes(Θ, 1), j in axes(Θ, 2)]
+end
+
+"""Convert a vector of d × N draw matrices into a d × T × m quantile array, for use with `coverage_summary`."""
+function draws_to_quantiles(draws::AbstractVector, probs)
+    d = size(draws[1], 1)
+    Q = Array{Float64}(undef, d, length(probs), length(draws))
+    for j in eachindex(draws), r in 1:d
+        Q[r, :, j] .= quantile(Float64.(draws[j][r, :]), probs)
+    end
+    Q
+end
