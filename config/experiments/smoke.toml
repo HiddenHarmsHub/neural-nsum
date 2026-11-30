@@ -1,0 +1,51 @@
+# Tiny end-to-end smoke test (CPU, minutes): exercises training, saving, loading,
+# assessment and HMC. Not a result.
+name = "smoke"
+
+[model]
+type = "ClusteredNSUM"
+
+[design]
+type = "toy"
+n = 200
+cluster_size = 20
+
+[prior]
+type = "default_sim_prior"
+
+[network]
+nested = true
+weighted = false
+width = 32
+depth = 2
+h1 = 16
+h2 = 16
+summary_dim = 16
+
+[nbe]
+seed = 1000
+K = 512
+K_val = 128
+epochs = 3
+batchsize = 32
+stopping_epochs = 5
+learning_rate = 1e-3
+
+[npe]
+enabled = true
+seed = 2000
+dstar = 10
+num_coupling_layers = 2
+K = 512
+K_val = 128
+epochs = 2
+batchsize = 32
+stopping_epochs = 5
+learning_rate = 1e-3
+
+[assess]
+seed = 777
+N_test = 64
+npe_draws = 200
+members = 2
+N_hmc = 2

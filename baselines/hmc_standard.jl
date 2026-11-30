@@ -1,6 +1,7 @@
 # HMC baseline: conditionally independent **Poisson** NSUM, fitted with NUTS in Turing.
 #
 # Ported from legacy/mcmc_binomial_independent.jl. Changes:
+# - Fast: sufficient statistics and reverse-mode AD (see the model below).
 # - Named for what it is. The likelihood is y_ik ~ Poisson(d_i p_k), with d_i
 #   continuous. The legacy code and the paper called it "Binomial-independent".
 #   The matching well-specified simulator is `StandardNSUM(count = :poisson)`.
@@ -15,24 +16,28 @@
 # kept out of the package module.
 
 using Turing, MCMCChains, Random, DataFrames
+using ReverseDiff
 using NeuralNSUM: NSUMPrior, PrevalencePrior, ARDData, known_block, hidden_block
 
-@model function poisson_independent_nsum(Y, p_known, Kh, μ_prior, σ_prior, p_priors, p_scales)
-    n, Kk = size(Y, 1), length(p_known)
+# The likelihood is written through its sufficient statistics. With
+# λ_ik = d_i p_k, the Poisson log-likelihood is
+#   Σ_ik [y_ik log λ_ik − λ_ik − log y_ik!]
+#     = Σ_i r_i log d_i + Σ_k c_k log p_k − (Σ_k p_k) Σ_i d_i + const,
+# where r_i are row totals and c_k column totals. The posterior is identical to
+# the per-cell version, but each gradient costs O(n + K) rather than O(nK).
+# Reverse-mode AD (ReverseDiff with a compiled tape) keeps the cost flat in the
+# n respondent latents; Turing's ForwardDiff default scales with n and was far
+# too slow at n = 500.
+@model function poisson_independent_nsum(r, c_known, c_hidden, p_known, n, μ_prior, σ_prior, p_priors, p_scales)
     μ_d ~ μ_prior
     σ_d ~ σ_prior
     x ~ arraydist(p_priors)                 # on each prior's own scale
     logp = [s === :p ? log(x[k]) : s === :log10p ? x[k] * log(10) : x[k] for (k, s) in enumerate(p_scales)]
     z ~ filldist(Normal(), n)               # non-centred log-degree
     log_d = μ_d .+ σ_d .* z
-    for i in 1:n
-        for k in 1:Kk
-            Y[i, k] ~ Poisson(exp(log_d[i]) * p_known[k])
-        end
-        for k in 1:Kh
-            Y[i, Kk + k] ~ Poisson(exp(log_d[i] + logp[k]))
-        end
-    end
+    P = sum(p_known) + sum(exp.(logp))
+    Turing.@addlogprob! sum(r .* log_d) + sum(c_hidden .* logp) - P * sum(exp.(log_d)) +
+                        sum(c_known .* log.(p_known))
     return logp
 end
 
@@ -47,11 +52,16 @@ function fit_hmc_standard(data::ARDData, prior::NSUMPrior; n_warmup::Int = 1000,
                           n_samples::Int = 1000, n_chains::Int = 4,
                           target_accept::Float64 = 0.8, rng = Random.default_rng())
     Kh = length(prior.p)
-    model = poisson_independent_nsum(data.Y, data.design.p_known, Kh, prior.μ_d, prior.σ_d,
+    Y = data.Y
+    Kk = length(data.design.p_known)
+    r = Float64.(vec(sum(Y; dims = 2)))
+    c = Float64.(vec(sum(Y; dims = 1)))
+    model = poisson_independent_nsum(r, c[1:Kk], c[(Kk + 1):end], data.design.p_known, size(Y, 1),
+                                     prior.μ_d, prior.σ_d,
                                      [pp.dist for pp in prior.p], [pp.scale for pp in prior.p])
-    t = @elapsed chain = sample(rng, model, NUTS(n_warmup, target_accept), MCMCThreads(),
-                                n_samples, n_chains; progress = false,
-                                chain_type = MCMCChains.Chains)
+    sampler = NUTS(n_warmup, target_accept; adtype = AutoReverseDiff(; compile = true))
+    t = @elapsed chain = sample(rng, model, sampler, MCMCThreads(), n_samples, n_chains;
+                                progress = false, chain_type = MCMCChains.Chains)
     μ = vec(Array(chain[:μ_d])); σ = vec(Array(chain[:σ_d]))
     logp = map(1:Kh) do k
         x = vec(Array(chain[Symbol("x[$k]")]))

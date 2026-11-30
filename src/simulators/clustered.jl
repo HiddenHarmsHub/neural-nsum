@@ -139,64 +139,87 @@ function simulate_full(m::ClusteredNSUM, θ::AbstractVector, η::NamedTuple,
     p̃ = η.a .* φ .+ (1 - η.a) .* p'
     per_resp = m.block_by === :respondent
 
-    # degrees with a cluster-level component; marginally log d ~ N(μ_d, σ_d²)
+    # Clusters are processed one at a time, reusing a single permutation,
+    # mask and member buffer: the pool for cluster c is drawn, then all of
+    # c's respondents draw from it. (Allocation-light: the previous version
+    # allocated an index range per item and cluster, about 10 MiB per ESPHS
+    # data set, and garbage collection limited thread scaling.)
     sρ, sε = sqrt(η.ρ_d), sqrt(1 - η.ρ_d)
-    d = [max(1, round(Int, exp(μd + σd * (sρ * η.v[cid[i]] + sε * randn(rng))))) for i in 1:n]
-
-    # local pools: members[c][k] lists pool members of population k
-    members = Vector{Vector{Vector{Int}}}(undef, C)
+    d = zeros(Int, n)
+    Y = zeros(Int, n, K)
+    L = zeros(Int, n)
+    byc = [Int[] for _ in 1:C]
+    for i in 1:n
+        push!(byc[cid[i]], i)
+    end
+    Smax = maximum(η.S)
+    perm = Vector{Int}(undef, Smax)
+    mask = falses(Smax)
+    members = [Int[] for _ in 1:K]           # pool members of population k, for the current cluster
     for c in 1:C
         S = η.S[c]
         φc = per_resp ? p : view(φ, η.unit[c], :)
-        members[c] = [_bernoulli_subset(rng, S, φc[k]) for k in 1:K]
-    end
-
-    Y = zeros(Int, n, K)
-    L = zeros(Int, n)
-    perm = [collect(1:S) for S in η.S]
-    mask = [falses(S) for S in η.S]
-    for i in 1:n
-        c = cid[i]
-        S = η.S[c]
-        u = per_resp ? η.unit[i] : η.unit[c]
-        Li = η.λ_loc > 0 ? min(_rbinom(rng, d[i], η.λ_loc), S) : 0
-        L[i] = Li
-        if Li > 0
-            pc, mc = perm[c], mask[c]
-            for t in 1:Li                                   # partial Fisher–Yates
-                j = rand(rng, t:S)
-                pc[t], pc[j] = pc[j], pc[t]
-                mc[pc[t]] = true
-            end
-            for k in 1:K
-                cnt = 0
-                for j in members[c][k]
-                    cnt += mc[j]
-                end
-                Y[i, k] = cnt
-            end
-            for t in 1:Li
-                mc[pc[t]] = false
-            end
-        end
-        nl = d[i] - Li
         for k in 1:K
-            Y[i, k] += _rbinom(rng, nl, p̃[u, k])
+            _bernoulli_subset!(members[k], mask, rng, S, φc[k])
+        end
+        for t in 1:S
+            perm[t] = t
+        end
+        for i in byc[c]
+            d[i] = max(1, round(Int, exp(μd + σd * (sρ * η.v[c] + sε * randn(rng)))))
+            u = per_resp ? η.unit[i] : η.unit[c]
+            Li = η.λ_loc > 0 ? min(_rbinom(rng, d[i], η.λ_loc), S) : 0
+            L[i] = Li
+            if Li > 0
+                for t in 1:Li                               # partial Fisher–Yates
+                    j = rand(rng, t:S)
+                    perm[t], perm[j] = perm[j], perm[t]
+                    mask[perm[t]] = true
+                end
+                for k in 1:K
+                    cnt = 0
+                    for j in members[k]
+                        cnt += mask[j]
+                    end
+                    Y[i, k] = cnt
+                end
+                for t in 1:Li
+                    mask[perm[t]] = false
+                end
+            end
+            nl = d[i] - Li
+            for k in 1:K
+                Y[i, k] += _rbinom(rng, nl, p̃[u, k])
+            end
         end
     end
     Y, (; d, L, cluster = cid, p̃, φ)
 end
 
-"""Indices j ∈ 1:S that are included independently with probability q."""
-function _bernoulli_subset(rng::AbstractRNG, S::Int, q::Real)
+"""
+    _bernoulli_subset!(out, seen, rng, S, q)
+
+Fill `out` with the indices j ∈ 1:S that are included independently with
+probability q: M ~ Bin(S, q), then M distinct indices uniformly by Floyd's
+algorithm (O(M), no allocation beyond `out`). `seen` is a scratch BitVector of
+length ≥ S that is all false on entry and exit.
+"""
+function _bernoulli_subset!(out::Vector{Int}, seen::BitVector, rng::AbstractRNG, S::Int, q::Real)
+    empty!(out)
     M = _rbinom(rng, S, q)
-    M == 0 && return Int[]
-    M == S && return collect(1:S)
-    # M distinct indices, uniformly: partial Fisher–Yates on a scratch range
-    idx = collect(1:S)
-    for t in 1:M
-        j = rand(rng, t:S)
-        idx[t], idx[j] = idx[j], idx[t]
+    M == 0 && return out
+    if M == S
+        append!(out, 1:S)
+        return out
     end
-    sort!(idx[1:M])
+    for j in (S - M + 1):S
+        t = rand(rng, 1:j)
+        seen[t] && (t = j)
+        seen[t] = true
+        push!(out, t)
+    end
+    for t in out
+        seen[t] = false
+    end
+    out
 end

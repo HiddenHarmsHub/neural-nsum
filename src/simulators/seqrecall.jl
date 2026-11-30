@@ -160,8 +160,19 @@ end
 
 @inline _logistic(x) = x >= 0 ? 1 / (1 + exp(-x)) : (e = exp(x); e / (1 + e))
 
-function simulate_full(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
-                       design::ARDDesign, rng::AbstractRNG)
+simulate_full(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple, design::ARDDesign, rng::AbstractRNG) =
+    _seqrecall(m, θ, η, design, rng, true)
+
+# `simulate` discards the latents, so skip storing x and the regime indicators
+# (the same draws, in the same order, so the same Y for a given rng)
+function simulate(m::SeqRecallNSUM, θ::AbstractVector, design::ARDDesign;
+                  rng::AbstractRNG = Random.default_rng())
+    η = sample_nuisance(m, design, rng)
+    first(_seqrecall(m, θ, η, design, rng, false))
+end
+
+function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
+                    design::ARDDesign, rng::AbstractRNG, keep_latent::Bool)
     μd, σd, ph = split_theta(θ)
     length(ph) == K_hidden(design) || error("θ has $(length(ph)) prevalences; design has $(K_hidden(design))")
     p = vcat(design.p_known, ph)
@@ -174,8 +185,8 @@ function simulate_full(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
     qdist = η.κq == Inf ? nothing : Beta(η.mq * η.κq, (1 - η.mq) * η.κq)
 
     Y = Matrix{Int}(undef, n, K)
-    X = Matrix{Int}(undef, n, K)
-    E = falses(n, K)                     # true where the item was enumerated
+    X = keep_latent ? Matrix{Int}(undef, n, K) : Matrix{Int}(undef, 0, 0)
+    E = keep_latent ? falses(n, K) : falses(0, 0)       # true where the item was enumerated
     d = draw_degrees(rng, μd, σd, n; integer = false)
     q = isnothing(qdist) ? fill(η.mq, n) : rand(rng, qdist, n)
     for i in 1:n
@@ -187,13 +198,13 @@ function simulate_full(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
         for (j, k) in enumerate(order)
             F += gaps[j] * η.c0
             x = _rpois(rng, d[i] * p[k] * τ[k])
-            X[i, k] = x
+            keep_latent && (X[i, k] = x)
             logit = α - η.κ * log1p(x) - η.γ * log1p(F)
             vk = η.sI * η.v[c, k]
             if rand(rng) < _logistic(logit)
                 y = _rbinom(rng, x, η.sI == 0 ? q[i] : _logistic(lq + vk))
                 F += y
-                E[i, k] = true
+                keep_latent && (E[i, k] = true)
             else
                 y = x == 0 ? 0 :
                     heap(rng, x^η.ζ * exp(β + vk + η.sε * randn(rng)); h5 = η.h5, h10 = η.h10,

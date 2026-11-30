@@ -1,5 +1,5 @@
-using NeuralNSUM, Test, Random, Statistics, Distributions, LinearAlgebra
-using NeuralNSUM: split_theta, block_prevalences, _fwd, _inv
+using NeuralNSUM, Test, Random, Statistics, Distributions, LinearAlgebra, Flux
+using NeuralNSUM: split_theta, block_prevalences, _fwd, _inv, summary_dim
 using NeuralEstimators: quantileloss
 
 const RUN_TRAIN = get(ENV, "NEURALNSUM_TEST_TRAIN", "1") == "1"
@@ -61,7 +61,7 @@ end
     U = make_sampler(prior; rng = Xoshiro(1))(8)
     s1 = make_simulator(SBMNSUM(), d, prior; rng = Xoshiro(2))(U)
     s2 = make_simulator(SBMNSUM(), d, prior; rng = Xoshiro(2))(U)
-    @test s1 == s2
+    @test s1.X == s2.X && s1.S == s2.S
 end
 
 @testset "marginal prevalence is preserved (estimand fix)" begin
@@ -131,6 +131,11 @@ end
 
 "Column means and variances, for comparing two simulators in distribution."
 colmoments(Y) = (vec(mean(Y; dims = 1)), vec(var(Y; dims = 1)))
+"Column means and variances averaged over replicate data sets (variances of lognormal-degree counts are noisy)."
+function repmoments(m, θ, d; seed, R = 8)
+    ms = [colmoments(simulate(m, θ, d; rng = Xoshiro(seed + r))) for r in 1:R]
+    (mean(first.(ms)), mean(last.(ms)))
+end
 
 "SeqRecallNSUM with every response component at its nesting value: always enumerate, no fatigue, no interviewer effect."
 seq_enumerate_only(; kw...) = SeqRecallNSUM(; α0_dist = Dirac(Inf), sα_dist = Dirac(0.0), κ_dist = Dirac(0.0),
@@ -187,25 +192,30 @@ end
     d = toy_design(n = 3000, cluster_size = 20)
     θ = [5.5, 0.6, log(0.02), log(0.005), log(0.001)]
     off = (local_dist = Dirac(0.0), ρd_dist = Dirac(0.0))
-    # λ_loc = ρ_d = 0 with per-respondent blocks is SBMNSUM
-    mc, vc = colmoments(simulate(ClusteredNSUM(; block_by = :respondent, a_dist = Dirac(0.8), off...), θ, d; rng = Xoshiro(1)))
-    ms, vs = colmoments(simulate(SBMNSUM(λ_dist = Dirac(0.8), ω_known_conc = 1.0), θ, d; rng = Xoshiro(2)))
+    avg(f; R = 8) = (ms = [colmoments(f(r)) for r in 1:R]; (mean(first.(ms)), mean(last.(ms))))
+    # λ_loc = ρ_d = 0 with per-respondent blocks is SBMNSUM, given the same nuisance (π, ω, assortativity)
+    msbm = SBMNSUM(λ_dist = Dirac(0.8), ω_known_conc = 1.0)
+    ηs = sample_nuisance(msbm, d, Xoshiro(1))
+    mcl = ClusteredNSUM(; block_by = :respondent, off...)
+    ηc = merge(sample_nuisance(mcl, d, Xoshiro(2)), (a = ηs.λ, π = ηs.π, ω = ηs.ω))
+    mc, vc = avg(r -> first(simulate_full(mcl, θ, merge(ηc, (unit = rand(Xoshiro(100 + r), Categorical(ηs.π), d.n),)), d, Xoshiro(r))))
+    ms, vs = avg(r -> first(simulate_full(msbm, θ, ηs, d, Xoshiro(50 + r))))
     @test mc ≈ ms rtol = 0.1
-    @test vc ≈ vs rtol = 0.25
+    @test vc ≈ vs rtol = 0.15
     # … and with no community structure it is standard Binomial NSUM
-    mc, vc = colmoments(simulate(ClusteredNSUM(; community = :none, off...), θ, d; rng = Xoshiro(3)))
-    ms, vs = colmoments(simulate(StandardNSUM(), θ, d; rng = Xoshiro(4)))
+    mc, vc = repmoments(ClusteredNSUM(; community = :none, off...), θ, d; seed = 300)
+    ms, vs = repmoments(StandardNSUM(), θ, d; seed = 400)
     @test mc ≈ ms rtol = 0.1
     @test vc ≈ vs rtol = 0.15
     # always-enumerate sequential recall is recall-subset …
     q = (mq_dist = Dirac(0.6), κq_dist = Dirac(10.0))
-    mc, vc = colmoments(simulate(seq_enumerate_only(; q...), θ, d; rng = Xoshiro(5)))
-    ms, vs = colmoments(simulate(RecallSubsetNSUM(; q...), θ, d; rng = Xoshiro(6)))
+    mc, vc = repmoments(seq_enumerate_only(; q...), θ, d; seed = 500)
+    ms, vs = repmoments(RecallSubsetNSUM(; q...), θ, d; seed = 600)
     @test mc ≈ ms rtol = 0.1
     @test vc ≈ vs rtol = 0.15
     # … and with q ≡ 1 it is standard Poisson NSUM
-    mc, vc = colmoments(simulate(seq_enumerate_only(; mq_dist = Dirac(1.0), κq_dist = Dirac(Inf)), θ, d; rng = Xoshiro(7)))
-    ms, vs = colmoments(simulate(StandardNSUM(count = :poisson), θ, d; rng = Xoshiro(8)))
+    mc, vc = repmoments(seq_enumerate_only(; mq_dist = Dirac(1.0), κq_dist = Dirac(Inf)), θ, d; seed = 700)
+    ms, vs = repmoments(StandardNSUM(count = :poisson), θ, d; seed = 800)
     @test mc ≈ ms rtol = 0.1
     @test vc ≈ vs rtol = 0.15
 end
@@ -341,39 +351,103 @@ end
 end
 
 @testset "estimator forward pass and coverage helpers" begin
-    d = toy_design(n = 50)
+    d = toy_design(n = 60, cluster_size = 10)
     prior = default_sim_prior()
-    est = build_quantile_estimator(d, prior; inner_width = 16, encoding_dim = 8, outer_width = 16)
-    data = simulate_data(StandardNSUM(), sample_theta(prior, Xoshiro(1)), d; rng = Xoshiro(1))
-    Q = posterior_quantiles(est, data, prior)
-    @test size(Q) == (5, length(DEFAULT_PROBS))
-    @test all(diff(Q; dims = 2) .>= 0)                          # no quantile crossing
-    lo, hi = parameter_bounds(prior)
-    @test all(lo .<= Q[:, 1]) && all(Q[:, end] .<= hi)          # stays inside the prior support
+    m = ClusteredNSUM()
+    st = pilot_standardisation(m, d, prior; n = 32)
+    @test length(st[1]) == summary_dim(ExpertConfig(d)) && all(st[2] .> 0)
+    for nested in (true, false)
+        est = build_quantile_estimator(d, prior, st; nested, width = 16, h1 = 8, h2 = 8, summary_dim = 8)
+        data = simulate_data(m, sample_theta(prior, Xoshiro(1)), d; rng = Xoshiro(1))
+        Q = posterior_quantiles(est, data, prior)
+        @test size(Q) == (5, length(DEFAULT_PROBS))
+        @test all(diff(Q; dims = 2) .>= 0)                          # no quantile crossing
+        lo, hi = parameter_bounds(prior)
+        @test all(lo .<= Q[:, 1]) && all(Q[:, end] .<= hi)          # stays inside the prior support
+    end
+    # pooling matrices: within-cluster columns sum to 1, cluster weights sum to 1
+    Pc, wc, logm = pooling_matrices(d)
+    @test size(Pc) == (60, 6) && all(sum(Pc; dims = 1) .≈ 1) && sum(wc) ≈ 1 && logm ≈ fill(log(10), 1, 6)
+    # the nested network is invariant to permuting respondents within a cluster
+    est = build_quantile_estimator(d, prior, st; width = 16, h1 = 8, h2 = 8, summary_dim = 8)
+    Y = simulate(m, sample_theta(prior, Xoshiro(2)), d; rng = Xoshiro(3))
+    perm = vcat([shuffle(Xoshiro(c), ((c - 1) * 10 + 1):(c * 10)) for c in 1:6]...)
+    ec = ExpertConfig(d)
+    @test est(ard_batch([Y], ec)) ≈ est(ard_batch([Y[perm, :]], ec)) rtol = 1e-4
+    # expert summaries are finite even for an all-zero data set
+    @test all(isfinite, expert_summaries(ec, zeros(Int, 60, 6)))
+    # batches: getobs and ensemble averaging
+    b = make_simulator(m, d, prior; rng = Xoshiro(4))(make_sampler(prior; rng = Xoshiro(5))(6))
+    @test NeuralNSUM.numobs(b) == 6 && size(NeuralNSUM.getobs(b, 2:3).X, 3) == 2
+    @test posterior_quantiles_batch([est, est], b, prior) ≈ posterior_quantiles_batch(est, b, prior)
     @test [x[1] for x in central_levels(DEFAULT_PROBS)] == [0.5, 0.8, 0.9, 0.95]
     # coverage_summary on a perfect toy case
     Θ = randn(Xoshiro(2), 2, 4000)
     Qt = cat([hcat([quantile(Normal(), p) for p in DEFAULT_PROBS], [quantile(Normal(), p) for p in DEFAULT_PROBS])' for _ in 1:4000]...; dims = 3)
     cs = coverage_summary(Θ, Qt, DEFAULT_PROBS)
     @test all(abs.(cs.coverage .- cs.level) .< 4 .* cs.mc_se .+ 0.01)
-    # NPE builds
-    npe = build_posterior_estimator(d, prior; inner_width = 16, encoding_dim = 8, outer_width = 16)
+    # NPE on the frozen NBE summary: the summary gets no gradient
+    npe = build_npe(est; num_coupling_layers = 2)
     @test npe isa NeuralNSUM.NeuralEstimators.PosteriorEstimator
+    U = make_sampler(prior; rng = Xoshiro(5))(6)
+    g = Flux.gradient(n -> -sum(n((b, U))), npe)[1]
+    @test g.network.layers[1] === nothing && g.network.layers[2] !== nothing
+    dr = posterior_draws(npe, b, prior, 20)
+    @test length(dr) == 6 && size(dr[1]) == (5, 20)
+    # SBC and TARP: θ ~ N(0, I), x = θ + ε, exact posterior N(x/2, I/2) is calibrated. (N(x, I) is only
+    # marginally calibrated: SBC is uniform, but TARP rightly rejects it.)
+    Θs = randn(Xoshiro(6), 2, 500)
+    Xs = Θs .+ randn(Xoshiro(7), 2, 500)
+    post = [Xs[:, j] ./ 2 .+ sqrt(0.5) .* randn(Xoshiro(2 * 10^6 + j), 2, 200) for j in 1:500]
+    flatpost = [Xs[:, j] .+ randn(Xoshiro(2 * 10^6 + j), 2, 200) for j in 1:500]
+    @test tarp(Θs, flatpost; rng = Xoshiro(8)).max_dev > 0.1
+    @test all(sbc_uniformity(sbc_ranks(Θs, post), 200).p .> 0.001)
+    @test tarp(Θs, post; rng = Xoshiro(8)).max_dev < 1.36 / sqrt(500) + 0.02
+    overconf = [Xs[:, j] ./ 2 .+ 0.2 .* randn(Xoshiro(3 * 10^6 + j), 2, 200) for j in 1:500]
+    @test minimum(sbc_uniformity(sbc_ranks(Θs, overconf), 200).p) < 1e-6
+end
+
+@testset "prefetcher: same stream as plain simulation, separate validation, errors surface" begin
+    d = toy_design(n = 60, cluster_size = 10)
+    prior = default_sim_prior()
+    m = ClusteredNSUM()
+    pf = Prefetcher(m, d, prior; seed = 11, batchsize = 8, capacity = 2)
+    rng = Xoshiro(11)
+    s, sim = make_sampler(prior; rng), make_simulator(m, d, prior; rng)
+    for r in 1:3
+        r == 2 && (Uv = pf.sampler(20); bv = pf.simulator(Uv); @test NeuralNSUM.numobs(bv) == 20)  # validation call
+        U = pf.sampler(8); b = pf.simulator(U)
+        U0 = s(8); b0 = sim(U0)
+        @test U == U0 && b.X == b0.X && b.S == b0.S
+    end
+    stop!(pf)
+    @test istaskdone(pf.task)
+    # a simulator error in the producer is re-raised in the consumer instead of hanging
+    bad = Prefetcher(m, d, NSUMPrior(Uniform(5, 6), Uniform(0.3, 1), [PrevalencePrior(Beta(1, 100))]);
+                     seed = 1, batchsize = 4)
+    @test_throws Exception bad.sampler(4)
+    stop!(bad)
 end
 
 if RUN_TRAIN
     @testset "tiny training run reduces the quantile loss" begin
-        d = toy_design(n = 100)
+        d = toy_design(n = 100, cluster_size = 10)
         prior = default_sim_prior()
-        est = build_quantile_estimator(d, prior; inner_width = 32, encoding_dim = 16, outer_width = 32)
-        Zs = make_simulator(StandardNSUM(), d, prior; rng = Xoshiro(5))(make_sampler(prior; rng = Xoshiro(6))(200))
+        m = StandardNSUM()
+        st = pilot_standardisation(m, d, prior; n = 64)
+        est = build_quantile_estimator(d, prior, st; width = 32, h1 = 16, h2 = 16, summary_dim = 16)
         U = make_sampler(prior; rng = Xoshiro(6))(200)
+        b = make_simulator(m, d, prior; rng = Xoshiro(5))(U)
         τ = est.probs
-        before = quantileloss(est(Zs), U, τ)
-        est = train_quantile_estimator(est, StandardNSUM(), d, prior; seed = 3, K = 500,
-                                       epochs = 5, use_gpu = false, verbose = false)
-        after = quantileloss(est(Zs), U, τ)
+        before = quantileloss(est(b), U, τ)
+        est0 = deepcopy(est)
+        est = train_quantile_estimator(est, m, d, prior; seed = 3, K = 500, K_val = 100,
+                                       epochs = 5, use_gpu = false, verbose = false)       # prefetching (default)
+        after = quantileloss(est(b), U, τ)
         @test after < before
+        est0 = train_quantile_estimator(est0, m, d, prior; seed = 3, K = 500, K_val = 100, prefetch = 0,
+                                        epochs = 2, use_gpu = false, verbose = false)      # plain path still works
+        @test quantileloss(est0(b), U, τ) < before
     end
 end
 

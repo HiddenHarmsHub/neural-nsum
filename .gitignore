@@ -3,3 +3,7 @@ output/
 
 # DHS microdata: DHS terms of use forbid redistribution
 data/DHS/
+
+# HPC: machine-specific CUDA preference and job logs
+LocalPreferences.toml
+logs/

@@ -22,9 +22,12 @@ module NeuralNSUM
 
 using Random, Statistics, LinearAlgebra, Printf, Dates, TOML
 using Distributions
-using DataFrames, CSV
+using DataFrames, CSV, BSON
 using Flux
+using Flux: batched_mul
+using MLUtils: MLUtils, numobs, getobs
 using NeuralEstimators
+using NeuralEstimators: PosteriorEstimator, sampleposterior
 
 include("design.jl")
 include("priors.jl")
@@ -43,6 +46,7 @@ include("estimators.jl")
 include("assess.jl")
 include("signatures.jl")
 include("provenance.jl")
+include("config.jl")
 
 # design / data
 export ARDDesign, ARDData, toy_design, K_known, K_hidden, K_total, nclusters,
@@ -61,13 +65,19 @@ export killworth_degrees, killworth_degrees_loo, killworth_prevalence
 # ESPHS
 export load_esphs, load_esphs_dhs, read_dhs_fixed, probe_alters, esphs_design, esphs_subdesign, ESPHS_QNUM, ESPHS_HIDDEN, ESPHS_INSTRUMENT
 # features / estimators
-export encode, encode_batch, ExpertSummaries, SharedQuantileEstimator,
-       build_quantile_estimator, build_posterior_estimator, DEFAULT_PROBS,
-       make_sampler, make_simulator, train_quantile_estimator,
-       posterior_quantiles, posterior_quantiles_batch
+export encode, ExpertConfig, expert_summaries, expert_names, ARDBatch, ard_batch,
+       ARDSummaryNetwork, SharedQuantileEstimator, Frozen, pooling_matrices, pilot_standardisation,
+       Prefetcher, stop!,
+       build_summary_network, build_quantile_estimator, build_npe, build_posterior_estimator,
+       DEFAULT_PROBS, make_sampler, make_simulator, simulate_test_set,
+       train_quantile_estimator, train_npe,
+       posterior_quantiles, posterior_quantiles_batch, posterior_draws
 # assessment
 export central_levels, interval_at, coverage_summary, binned_coverage, point_metrics,
-       contraction, sbc_ranks, draws_to_quantiles
+       contraction, sbc_ranks, sbc_uniformity, tarp, draws_to_quantiles
+# experiment configs and trained members
+export load_experiment, model_dir, build_nbe_from_config, build_npe_from_config,
+       save_member, load_member, load_members
 # signatures
 export known_residuals, oneway_icc, cluster_icc, residual_correlation,
        residual_eigen, concavity, heaping_profile, position_effects,

@@ -115,3 +115,54 @@ function draws_to_quantiles(draws::AbstractVector, probs)
     end
     Q
 end
+
+"""
+    sbc_uniformity(ranks, N; nbins = 20) -> DataFrame
+
+A χ² test of uniformity for each parameter's SBC ranks (0…N, where N is the
+number of draws per data set), using `nbins` equal-width bins. Reports the
+statistic and p-value per parameter.
+"""
+function sbc_uniformity(ranks::AbstractMatrix, N::Integer; nbins::Int = 20)
+    d, m = size(ranks)
+    rows = NamedTuple[]
+    for r in 1:d
+        counts = zeros(Int, nbins)
+        for j in 1:m
+            b = min(nbins, 1 + floor(Int, ranks[r, j] / (N + 1) * nbins))
+            counts[b] += 1
+        end
+        e = m / nbins
+        χ2 = sum((counts .- e) .^ 2 ./ e)
+        push!(rows, (param = r, chisq = χ2, df = nbins - 1, p = ccdf(Chisq(nbins - 1), χ2),
+                     max_bin_dev = maximum(abs.(counts ./ e .- 1))))
+    end
+    DataFrame(rows)
+end
+
+"""
+    tarp(Θ, draws; scale, rng, αs = 0:0.01:1) -> (αs, ecp, max_dev)
+
+TARP coverage test (Lemos et al. 2023). For each test data set j, draw a
+reference point θ_ref uniformly in the bounding box of the true parameters,
+and compute f_j, the fraction of posterior draws closer to θ_ref than the true
+θ_j. The expected coverage ECP(α) = mean_j 1{f_j < α} equals α for a
+calibrated posterior. Distances are Euclidean after dividing each coordinate
+by `scale` (default: the sd of the true parameters). Returns the ECP curve and
+its maximum absolute deviation from the diagonal.
+"""
+function tarp(Θ::AbstractMatrix, draws::AbstractVector; scale = vec(std(Θ; dims = 2)),
+              rng::AbstractRNG = Random.default_rng(), αs = 0:0.01:1)
+    d, m = size(Θ)
+    lo = vec(minimum(Θ; dims = 2)); hi = vec(maximum(Θ; dims = 2))
+    f = Vector{Float64}(undef, m)
+    for j in 1:m
+        ref = lo .+ rand(rng, d) .* (hi .- lo)
+        dt = sqrt(sum(abs2, (Θ[:, j] .- ref) ./ scale))
+        D = draws[j]
+        dd = [sqrt(sum(abs2, (D[:, s] .- ref) ./ scale)) for s in axes(D, 2)]
+        f[j] = mean(dd .< dt)
+    end
+    ecp = [mean(f .< α) for α in αs]
+    (αs = collect(αs), ecp, max_dev = maximum(abs.(ecp .- αs)))
+end
