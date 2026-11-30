@@ -1,0 +1,13 @@
+julia = "1.12.2"
+threads = 8
+commit = "728887e-dirty"
+time = "2026-11-30T16:12:59.306"
+seed = 20261201
+
+[config]
+design = "esphs_design()"
+missing = "drop"
+prior = "esphs_sim_prior()"
+models = "standard_binomial,sbm,clustered_blocks,clustered_latent,recall_subset,seqrecall"
+nsim = 1000
+topcode = "none"

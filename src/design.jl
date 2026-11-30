@@ -18,6 +18,13 @@ Fields
                       column order (known first). Use the instrument's own
                       numbering if it has one (for ESPHS: q-numbers).
 - `total_population`  N, used only to convert prevalences to sizes
+- `instrument`        every count item the respondent answers, in the order
+                      asked, as position codes. Must contain `position`.
+                      Items in `instrument` but not in `position` are asked
+                      but not modelled (for ESPHS: q207, q211, q213, q226 and
+                      the 28 summation items q302–q329). Sequential response
+                      models use them as fatigue burden. Defaults to
+                      `sort(position)`.
 """
 struct ARDDesign
     n::Int
@@ -29,8 +36,9 @@ struct ARDDesign
     weights::Vector{Float64}
     position::Vector{Int}
     total_population::Float64
+    instrument::Vector{Int}
     function ARDDesign(n, p_known, known_names, hidden_names, cluster, region,
-                       weights, position, total_population)
+                       weights, position, total_population, instrument = sort(position))
         Kk, Kh = length(p_known), length(hidden_names)
         length(known_names) == Kk || error("known_names length ≠ length(p_known)")
         length(cluster) == n || error("cluster must have length n")
@@ -38,9 +46,12 @@ struct ARDDesign
         length(weights) == n || error("weights must have length n")
         length(position) == Kk + Kh || error("position must have length K′+K")
         all(0 .< p_known .< 1) || error("known prevalences must lie in (0, 1)")
+        allunique(position) || error("position codes must be unique")
+        issubset(position, instrument) || error("every position must appear in instrument")
+        allunique(instrument) || error("instrument codes must be unique")
         new(n, Float64.(p_known), String.(known_names), String.(hidden_names),
             Int.(cluster), Int.(region), Float64.(weights), Int.(position),
-            Float64(total_population))
+            Float64(total_population), Int.(instrument))
     end
 end
 
@@ -48,6 +59,37 @@ K_known(d::ARDDesign)  = length(d.p_known)
 K_hidden(d::ARDDesign) = length(d.hidden_names)
 K_total(d::ARDDesign)  = K_known(d) + K_hidden(d)
 nclusters(d::ARDDesign) = length(unique(d.cluster))
+
+"""
+    answer_order(design) -> (order, gaps)
+
+`order` lists the column indices in the order the questions were asked.
+`gaps[j]` is the number of unmodelled instrument items asked before the
+`j`-th modelled item and after the previous one.
+"""
+function answer_order(d::ARDDesign)
+    order = sortperm(d.position; by = q -> findfirst(==(q), d.instrument))
+    slots = [findfirst(==(d.position[k]), d.instrument) for k in order]
+    gaps = diff(vcat(0, slots)) .- 1
+    order, gaps
+end
+
+"""
+    cluster_index(design) -> (cid, sizes)
+
+Map cluster labels to 1:C (in order of first appearance) and return the
+cluster sizes m_c.
+"""
+function cluster_index(d::ARDDesign)
+    labels = unique(d.cluster)
+    lookup = Dict(l => j for (j, l) in enumerate(labels))
+    cid = [lookup[c] for c in d.cluster]
+    sizes = zeros(Int, length(labels))
+    for c in cid
+        sizes[c] += 1
+    end
+    cid, sizes
+end
 known_block(d::ARDDesign)  = 1:K_known(d)
 hidden_block(d::ARDDesign) = (K_known(d) + 1):K_total(d)
 

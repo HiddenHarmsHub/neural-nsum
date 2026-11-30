@@ -71,6 +71,37 @@ function default_sim_prior(K::Int = 3)
                PrevalencePrior(Beta(1, 1000))])
 end
 
+"""
+    esphs_sim_prior(K = 4; log10p = (-4.5, -1.5))
+
+The prior for simulation studies at the ESPHS design (`esphs_design()`).
+- μ_d ~ U(3, 6). The ESPHS Killworth degrees have mean log d̂ = 4.2 (d ≈ 67).
+  `default_sim_prior`'s U(5, 6.5) does not cover that.
+- σ_d ~ U(0.2, 1.2). The sd of log d̂ is 1.1, which includes Poisson noise in
+  d̂, so the true σ_d is smaller.
+- log10 p_k ~ U(−4.5, −1.5) for each hidden population. The ESPHS Killworth
+  estimates are log10 p = −2.4, −3.6, −4.0 and −2.4. At n = 2405 and d ≈ 70,
+  p = 10^−4.5 gives an expected total count λ_k = n E[d] p_k of about 5, which
+  is the detection limit: below it, the data barely move the prior. See
+  [`expected_hidden_counts`](@ref).
+"""
+function esphs_sim_prior(K::Int = 4; log10p = (-4.5, -1.5))
+    NSUMPrior(Uniform(3.0, 6.0), Uniform(0.2, 1.2),
+              [PrevalencePrior(Uniform(log10p...), :log10p) for _ in 1:K])
+end
+
+"""
+    expected_hidden_counts(θ, design) -> Vector
+
+λ_k = n E[d] p_k = n exp(μ_d + σ_d²/2) p_k for each hidden population: the
+expected total number of reported alters under standard NSUM. Below about 5–10,
+p_k is close to unidentified, a detection limit rather than an estimator failure.
+"""
+function expected_hidden_counts(θ::AbstractVector, design::ARDDesign)
+    Ed = exp(θ[1] + θ[2]^2 / 2)
+    design.n * Ed .* exp.(θ[3:end])
+end
+
 """Draw one θ vector (Float64) from the prior."""
 function sample_theta(prior::NSUMPrior, rng::AbstractRNG = Random.default_rng())
     vcat(rand(rng, prior.μ_d), rand(rng, prior.σ_d), [_draw_logp(pp, rng) for pp in prior.p])

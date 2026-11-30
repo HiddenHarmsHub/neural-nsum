@@ -1,2 +1,5 @@
 docs/
 output/
+
+# DHS microdata: DHS terms of use forbid redistribution
+data/DHS/

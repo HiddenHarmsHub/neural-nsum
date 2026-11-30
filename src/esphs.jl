@@ -25,6 +25,13 @@ const ESPHS_QNUM = Dict(
 )
 const ESPHS_HIDDEN = ["sex.workers", "msm", "idu", "clients"]
 
+"""
+Every count item in the ESPHS instrument, in the order asked: the ARD block
+q201–q226, the summation-method block q302–q329, then the hidden block
+q402–q405 (docs/rwanda_report.pdf). Used as `ARDDesign.instrument`.
+"""
+const ESPHS_INSTRUMENT = vcat(201:226, 302:329, 402:405)
+
 """ARD items asked in the survey that are not known populations (sizes unknown)."""
 const ESPHS_OTHER_ITEMS = ["civil.servant", "judge", "treatedfortb", "died"]
 
@@ -75,6 +82,33 @@ function load_esphs(; missing::Symbol = :drop, topcode = nothing,
     region_id = [findfirst(==(r), regions) for r in String.(survey.region)]
     design = ARDDesign(nrow(survey), kp.size ./ total_population, known_names, ESPHS_HIDDEN,
                        Int.(survey.cluster), region_id, Float64.(survey.indweight),
-                       [ESPHS_QNUM[c] for c in cols], total_population)
+                       [ESPHS_QNUM[c] for c in cols], total_population, ESPHS_INSTRUMENT)
     ARDData(Y, design), survey
+end
+
+"""
+    esphs_design(; kwargs...) -> ARDDesign
+
+The ESPHS design (n, known prevalences, clusters, regions, weights,
+questionnaire order) without the responses. This is the default
+simulation-study design. Keyword arguments go to [`load_esphs`](@ref).
+"""
+esphs_design(; kwargs...) = first(load_esphs(; kwargs...)).design
+
+"""
+    esphs_subdesign(n_target; rng) -> ARDDesign
+
+A smaller design for gold-standard comparisons: whole ESPHS clusters,
+sampled without replacement until at least `n_target` respondents are
+included. Cluster sizes and the questionnaire order stay realistic.
+"""
+function esphs_subdesign(n_target::Int; rng::AbstractRNG = Random.default_rng(),
+                         design::ARDDesign = esphs_design())
+    labels = shuffle(rng, unique(design.cluster))
+    idx = Int[]
+    for c in labels
+        append!(idx, findall(==(c), design.cluster))
+        length(idx) >= n_target && break
+    end
+    subset_respondents(design, sort(idx))
 end

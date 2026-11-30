@@ -139,6 +139,110 @@ function cluster_icc(data::ARDData; nperm::Int = 999, rng::AbstractRNG = Random.
 end
 
 # ---------------------------------------------------------------------------
+# Cluster vs interviewer decomposition (needs crossed interviewer ids)
+# ---------------------------------------------------------------------------
+
+# Σ_{i<j, g_i = g_j} z_i z_j and the number of such pairs, for one grouping
+function _within_pair_sums(Z::AbstractMatrix, g::AbstractVector)
+    groups = Dict{Any, Vector{Int}}()
+    for (i, x) in enumerate(g)
+        push!(get!(groups, x, Int[]), i)
+    end
+    S = zeros(size(Z, 2)); N = 0
+    for idx in values(groups)
+        m = length(idx)
+        m < 2 && continue
+        tot = vec(sum(view(Z, idx, :); dims = 1))
+        sq = vec(sum(abs2, view(Z, idx, :); dims = 1))
+        S .+= (tot .^ 2 .- sq) ./ 2
+        N += m * (m - 1) ÷ 2
+    end
+    S, N
+end
+
+function _pair_correlations(Z, cluster, interviewer, match)
+    cells = collect(zip(cluster, interviewer))
+    Sc, Nc = _within_pair_sums(Z, collect(zip(cluster, match)))   # same cluster and match group
+    Sa, Na = _within_pair_sums(Z, cluster)                         # same cluster, any match group
+    Si, Ni = _within_pair_sums(Z, interviewer)
+    Sb, Nb = _within_pair_sums(Z, cells)
+    (cluster_only = (Sc .- Sb) ./ (Nc - Nb),        # same cluster, different interviewer
+     interviewer_only = (Si .- Sb) ./ (Ni - Nb),    # different cluster, same interviewer
+     both = Sb ./ Nb,                               # same cluster, same interviewer
+     cross_match = Na == Nc ? fill(NaN, length(Sa)) : (Sa .- Sc) ./ (Na - Nc),  # same cluster, different match group
+     npairs = (cluster_only = Nc - Nb, interviewer_only = Ni - Nb, both = Nb, cross_match = Na - Nc))
+end
+
+"""
+    interviewer_decomposition(data, interviewer; match = nothing) -> DataFrame
+
+Splits the within-cluster residual correlation into a cluster (shared-network)
+part and an interviewer part. This uses the fact that interviewers are crossed
+with clusters (in ESPHS, about 4 interviewers per cluster and 16 clusters per
+interviewer). For each known population (plus the pooled mean and log Killworth
+degree), the standardised residuals give the mean pairwise correlation among:
+- `cluster_only`: same cluster, different interviewer. Estimates the cluster
+  variance share (shared alters, local composition).
+- `interviewer_only`: different cluster, same interviewer. Estimates the
+  interviewer variance share.
+- `both`: same cluster and interviewer. Estimates their sum plus any
+  interaction.
+- `cross_match` (only with `match`): same cluster, different match group.
+  When interviewers are matched on that attribute, these pairs never share an
+  interviewer, so this is a cluster effect free of interviewer effects. In
+  ESPHS these are the opposite-sex pairs, and there are many of them.
+Standard errors are delete-one-cluster jackknife SEs (`*_se`).
+
+`match`, if given (for ESPHS: respondent sex), restricts every pair type to
+pairs in the same `match` group and centres the residuals within each group
+first. Use it when interviewers were assigned by a respondent attribute. ESPHS
+interviewers are sex-matched (each interviewer saw only men or only women), so
+without `match = sex` the interviewer comparison picks up the sex difference.
+"""
+function interviewer_decomposition(data::ARDData, interviewer::AbstractVector; match = nothing)
+    d = data.design
+    length(interviewer) == d.n || error("interviewer must have length n")
+    mg = isnothing(match) ? ones(Int, d.n) : collect(match)
+    X = hcat(known_residuals(data), log1p.(killworth_degrees(data)))
+    for g in unique(mg)
+        idx = mg .== g
+        X[idx, :] .-= mean(X[idx, :]; dims = 1)
+    end
+    Z = X ./ std(X; dims = 1)
+    if !isnothing(match)
+        # ESPHS has a handful of exceptions (1–3 respondents of the other sex for a few interviewers)
+        majority = sum(maximum(count(==(g), mg[interviewer .== i]) for g in unique(mg)) for i in unique(interviewer))
+        mismatch = 1 - majority / d.n
+        mismatch <= 0.02 ||
+            @warn "$(round(100mismatch; digits = 1))% of respondents are not in their interviewer's majority `match` group"
+    end
+    pooled(v) = vcat(v[1:end-1], mean(v[1:end-1]), v[end])
+    full = _pair_correlations(Z, d.cluster, interviewer, mg)
+    est = Dict(k => pooled(getfield(full, k)) for k in (:cluster_only, :interviewer_only, :both, :cross_match))
+    labels = unique(d.cluster)
+    G = length(labels)
+    jk = Dict(k => zeros(G, length(est[k])) for k in keys(est))
+    for (g, c) in enumerate(labels)
+        keep = d.cluster .!= c
+        Zg = Z[keep, :]
+        pc = _pair_correlations(Zg, d.cluster[keep], interviewer[keep], mg[keep])
+        for k in keys(est)
+            jk[k][g, :] .= pooled(getfield(pc, k))
+        end
+    end
+    se(k) = [sqrt((G - 1) / G * sum(abs2, jk[k][:, j] .- mean(jk[k][:, j]))) for j in 1:length(est[k])]
+    DataFrame(item = vcat(d.known_names, "pooled_mean", "log_degree"),
+              cluster_only = est[:cluster_only], cluster_only_se = se(:cluster_only),
+              interviewer_only = est[:interviewer_only], interviewer_only_se = se(:interviewer_only),
+              both = est[:both], both_se = se(:both),
+              cross_match = est[:cross_match], cross_match_se = se(:cross_match),
+              npairs_cluster_only = full.npairs.cluster_only,
+              npairs_interviewer_only = full.npairs.interviewer_only,
+              npairs_both = full.npairs.both,
+              npairs_cross_match = full.npairs.cross_match)
+end
+
+# ---------------------------------------------------------------------------
 # Cross-population residual structure
 # ---------------------------------------------------------------------------
 

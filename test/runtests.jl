@@ -127,6 +127,197 @@ end
     @test oneway_icc(x, g) > 0.3
 end
 
+# ---- P2: clustered-community and sequential recall ------------------------
+
+"Column means and variances, for comparing two simulators in distribution."
+colmoments(Y) = (vec(mean(Y; dims = 1)), vec(var(Y; dims = 1)))
+
+"SeqRecallNSUM with every response component at its nesting value: always enumerate, no fatigue, no interviewer effect."
+seq_enumerate_only(; kw...) = SeqRecallNSUM(; α0_dist = Dirac(Inf), sα_dist = Dirac(0.0), κ_dist = Dirac(0.0),
+                                             γ_dist = Dirac(0.0), sI_dist = Dirac(0.0), ψ_dist = Dirac(0.0),
+                                             sτ_dist = Dirac(0.0), kw...)
+
+@testset "clustered and sequential recall: design helpers" begin
+    d = toy_design(n = 10)
+    o, g = answer_order(d)
+    @test o == 1:6 && all(g .== 0)
+    d2 = with_design(d; position = [1, 2, 3, 200, 201, 202], instrument = vcat(1:3, 100:130, 200:202))
+    o2, g2 = answer_order(d2)
+    @test g2 == [0, 0, 0, 31, 0, 0]
+    @test_throws ErrorException with_design(d; instrument = [1, 2, 3])   # positions missing from instrument
+    dc = toy_design(n = 50, cluster_size = 10)
+    cid, sizes = cluster_index(dc)
+    @test sizes == fill(10, 5) && cid[11] == 2
+    @test NeuralNSUM.heap(Xoshiro(1), 23.0; h5 = 0, h10 = 1) == 20
+    @test NeuralNSUM.heap(Xoshiro(1), 7.6; h5 = 1, h10 = 0) == 10
+    @test NeuralNSUM.heap(Xoshiro(1), 3.4; h5 = 1, h10 = 1) == 3
+    @test NeuralNSUM.heap(Xoshiro(1), 12.0; h5 = 0, h10 = 0) == 12
+end
+
+@testset "clustered and sequential recall: marginal prevalence" begin
+    d = toy_design(n = 400, cluster_size = 20)
+    θ = [5.5, 0.6, log(0.02), log(0.005), log(0.001)]
+    p = vcat(d.p_known, exp.(θ[3:end]))
+    strong = (a_dist = Uniform(0.85, 0.9), local_dist = Uniform(0.3, 0.4), Sbar_dist = Uniform(40, 60),
+              ρd_dist = Uniform(0.2, 0.25))
+    for m in (ClusteredNSUM(; strong...), ClusteredNSUM(; community = :latent, strong...),
+              ClusteredNSUM(; block_by = :respondent, strong...),
+              ClusteredNSUM(; community = :none, strong...))
+        r = marginal_ratio(m, θ, d; R = 300)
+        @test all(abs.(r ./ p .- 1) .< 0.08)
+    end
+    # sequential recall distorts the reports on purpose, but with visibility off the latent counts x keep p
+    rng = Xoshiro(5); m = SeqRecallNSUM(ψ_dist = Dirac(0.0), sτ_dist = Dirac(0.0)); num = zeros(6); den = 0.0
+    for _ in 1:200
+        Y, lat = simulate_full(m, θ, sample_nuisance(m, d, rng), d, rng)
+        num .+= vec(sum(lat.x; dims = 1)); den += sum(lat.d)
+    end
+    @test all(abs.(num ./ den ./ p .- 1) .< 0.06)
+    # the cluster-level degree effect leaves log d ~ N(μ_d, σ_d²) marginally
+    dl = Float64[]
+    for s in 1:100
+        _, lat = simulate_full(ClusteredNSUM(; strong...), θ, sample_nuisance(ClusteredNSUM(; strong...), d, Xoshiro(s)), d, Xoshiro(s))
+        append!(dl, log.(lat.d))
+    end
+    @test mean(dl) ≈ θ[1] atol = 0.03
+    @test std(dl) ≈ θ[2] atol = 0.03
+end
+
+@testset "clustered and sequential recall: nesting" begin
+    d = toy_design(n = 3000, cluster_size = 20)
+    θ = [5.5, 0.6, log(0.02), log(0.005), log(0.001)]
+    off = (local_dist = Dirac(0.0), ρd_dist = Dirac(0.0))
+    # λ_loc = ρ_d = 0 with per-respondent blocks is SBMNSUM
+    mc, vc = colmoments(simulate(ClusteredNSUM(; block_by = :respondent, a_dist = Dirac(0.8), off...), θ, d; rng = Xoshiro(1)))
+    ms, vs = colmoments(simulate(SBMNSUM(λ_dist = Dirac(0.8), ω_known_conc = 1.0), θ, d; rng = Xoshiro(2)))
+    @test mc ≈ ms rtol = 0.1
+    @test vc ≈ vs rtol = 0.25
+    # … and with no community structure it is standard Binomial NSUM
+    mc, vc = colmoments(simulate(ClusteredNSUM(; community = :none, off...), θ, d; rng = Xoshiro(3)))
+    ms, vs = colmoments(simulate(StandardNSUM(), θ, d; rng = Xoshiro(4)))
+    @test mc ≈ ms rtol = 0.1
+    @test vc ≈ vs rtol = 0.15
+    # always-enumerate sequential recall is recall-subset …
+    q = (mq_dist = Dirac(0.6), κq_dist = Dirac(10.0))
+    mc, vc = colmoments(simulate(seq_enumerate_only(; q...), θ, d; rng = Xoshiro(5)))
+    ms, vs = colmoments(simulate(RecallSubsetNSUM(; q...), θ, d; rng = Xoshiro(6)))
+    @test mc ≈ ms rtol = 0.1
+    @test vc ≈ vs rtol = 0.15
+    # … and with q ≡ 1 it is standard Poisson NSUM
+    mc, vc = colmoments(simulate(seq_enumerate_only(; mq_dist = Dirac(1.0), κq_dist = Dirac(Inf)), θ, d; rng = Xoshiro(7)))
+    ms, vs = colmoments(simulate(StandardNSUM(count = :poisson), θ, d; rng = Xoshiro(8)))
+    @test mc ≈ ms rtol = 0.1
+    @test vc ≈ vs rtol = 0.15
+end
+
+@testset "clustered and sequential recall: signatures" begin
+    d = toy_design(n = 2000, p_known = collect(range(0.002, 0.03; length = 10)), K_hidden = 2,
+                   cluster_size = 20)
+    θ = [5.0, 0.5, log(0.01), log(0.002)]
+    pooled(data) = (t = cluster_icc(data; nperm = 49, rng = Xoshiro(1)); t.icc[t.item .== "pooled_mean"][1])
+    logdeg(data) = (t = cluster_icc(data; nperm = 49, rng = Xoshiro(1)); t.icc[t.item .== "log_degree"][1])
+    base = simulate_data(StandardNSUM(), θ, d; rng = Xoshiro(20))
+    # shared local pools produce a residual ICC
+    pool = simulate_data(ClusteredNSUM(local_dist = Dirac(0.4), Sbar_dist = Dirac(50.0)), θ, d; rng = Xoshiro(21))
+    @test pooled(pool) > 0.03 > abs(pooled(base))
+    # a cluster-level degree effect produces a log-degree ICC but cancels out of the residuals
+    deg = simulate_data(ClusteredNSUM(community = :none, local_dist = Dirac(0.0), ρd_dist = Dirac(0.25)), θ, d; rng = Xoshiro(22))
+    @test logdeg(deg) > 0.1
+    @test abs(pooled(deg)) < 0.02
+    # interviewer × item effects produce a residual ICC on the response ladder
+    intv = simulate_data(seq_enumerate_only(sI_dist = Dirac(0.6), mq_dist = Dirac(0.6), κq_dist = Dirac(20.0)), θ, d; rng = Xoshiro(23))
+    @test pooled(intv) > 0.02
+    # heaping: estimation-dominated reports with h₅ = h₁₀ = 0.9 heap; with h = 0 they do not
+    est = (α0_dist = Dirac(-5.0), sα_dist = Dirac(0.0), β0_dist = Dirac(0.5), ζ_dist = Dirac(1.0))
+    θbig = [6.0, 0.5, log(0.01), log(0.002)]
+    hh = heaping_profile(simulate_data(SeqRecallNSUM(; est..., h5_dist = Dirac(0.9), h10_dist = Dirac(0.9)), θbig, d; rng = Xoshiro(24)))
+    h0 = heaping_profile(simulate_data(SeqRecallNSUM(; est..., h5_dist = Dirac(0.0), h10_dist = Dirac(0.0)), θbig, d; rng = Xoshiro(25)))
+    @test hh.heap_index > 3 && hh.share5_10plus > 0.8
+    @test 0.5 < h0.heap_index < 1.5
+    # concavity: ζ < 1 in the estimation branch bends the reporting curve
+    c = concavity(simulate_data(SeqRecallNSUM(; est..., ζ_dist = Dirac(0.6), h5_dist = Dirac(0.0), h10_dist = Dirac(0.0)), θbig, d; rng = Xoshiro(26)); nboot = 49)
+    @test c.slope < 0.8
+    # visibility: a reporting-curve slope ψ gives concavity ≈ 1 − ψ even when every answer is an
+    # enumeration at small counts (the ESPHS regime, where the regime switch cannot)
+    dk = toy_design(n = 2400, p_known = exp.(range(log(1e-4), log(0.03); length = 22)), K_hidden = 2,
+                    cluster_size = 20)
+    θs = [4.2, 0.5, log(0.004), log(0.0002)]
+    cv = concavity(simulate_data(seq_enumerate_only(ψ_dist = Dirac(0.55), mq_dist = Dirac(0.7), κq_dist = Dirac(20.0)),
+                                 θs, dk; rng = Xoshiro(29)); nboot = 49)
+    @test cv.slope ≈ 0.45 atol = 0.08
+    c0v = concavity(simulate_data(seq_enumerate_only(mq_dist = Dirac(0.7), κq_dist = Dirac(20.0)), θs, dk; rng = Xoshiro(30)); nboot = 49)
+    @test c0v.slope ≈ 1.0 atol = 0.08
+    τ = NeuralNSUM.visibility_factors([0.001, 0.01, 0.1], 2; ψ = 0.5, sτ = 0.0, h = log(0.5), e = zeros(3), p_ref = 0.01)
+    @test τ ≈ [sqrt(10), 1.0, 0.5 / sqrt(10)]
+    # per-population hidden shifts: τ_k = curve · exp(h_k), with no hidden scatter
+    mh = SeqRecallNSUM(ψ_dist = Dirac(0.0), sτ_dist = Dirac(1.0), hidden_shift_dist = [Dirac(-1.0), Dirac(0.5)])
+    _, latv = simulate_full(mh, θs, sample_nuisance(mh, dk, Xoshiro(33)), dk, Xoshiro(33))
+    @test latv.τ[end-1:end] ≈ exp.([-1.0, 0.5])
+    @test std(log.(latv.τ[1:22])) > 0.5                     # the known populations keep their scatter
+    @test_throws ErrorException sample_nuisance(SeqRecallNSUM(hidden_shift_dist = [Dirac(0.0)]), dk, Xoshiro(1))
+    hp = joinpath(@__DIR__, "..", "results", "visibility", "h_prior.csv")
+    if isfile(hp)
+        vp = visibility_prior(hp)
+        @test length(vp) == 4 && all(x -> x isa Normal, vp)
+        @test all(std.(visibility_prior(hp; scale = 2)) .≈ 2 .* std.(vp))
+    end
+    # fatigue: with γ > 0, items asked after a long block of unmodelled items are enumerated less often
+    dg = with_design(toy_design(n = 2000, p_known = fill(0.01, 3), K_hidden = 3);
+                     position = [1, 2, 3, 200, 201, 202], instrument = vcat(1:3, 100:130, 200:202))
+    θg = [5.0, 0.5, log(0.01), log(0.01), log(0.01)]
+    fat = SeqRecallNSUM(α0_dist = Dirac(3.0), sα_dist = Dirac(0.0), κ_dist = Dirac(0.0), γ_dist = Dirac(0.5), c0_dist = Dirac(3.0))
+    _, lat = simulate_full(fat, θg, sample_nuisance(fat, dg, Xoshiro(27)), dg, Xoshiro(27))
+    @test mean(lat.enumerated[:, 1]) > mean(lat.enumerated[:, 4]) + 0.2
+    nof = SeqRecallNSUM(α0_dist = Dirac(3.0), sα_dist = Dirac(0.0), κ_dist = Dirac(0.0), γ_dist = Dirac(0.0))
+    _, lat0 = simulate_full(nof, θg, sample_nuisance(nof, dg, Xoshiro(28)), dg, Xoshiro(28))
+    @test abs(mean(lat0.enumerated[:, 1]) - mean(lat0.enumerated[:, 4])) < 0.03
+end
+
+@testset "clustered and sequential recall: reproducibility" begin
+    d = toy_design(n = 200, cluster_size = 20)
+    θ = [5.5, 0.6, log(0.02), log(0.005), log(0.001)]
+    for m in (ClusteredNSUM(), ClusteredNSUM(community = :latent), SeqRecallNSUM())
+        @test simulate(m, θ, d; rng = Xoshiro(9)) == simulate(m, θ, d; rng = Xoshiro(9))
+    end
+end
+
+@testset "interviewer decomposition separates cluster from interviewer effects" begin
+    # 100 clusters of 20; interviewers sex-matched and crossed with clusters (8 per sex)
+    d = toy_design(n = 2000, p_known = collect(range(0.002, 0.03; length = 10)), K_hidden = 2, cluster_size = 20)
+    sex = repeat([1, 2], 1000)
+    interviewer = [10sex[i] + (d.cluster[i] + (i % 2)) % 8 for i in 1:2000]
+    θ = [5.0, 0.5, log(0.01), log(0.002)]
+    # shared local pools: a cluster effect, no interviewer effect
+    pool = simulate_data(ClusteredNSUM(local_dist = Dirac(0.4), Sbar_dist = Dirac(50.0)), θ, d; rng = Xoshiro(31))
+    t = interviewer_decomposition(pool, interviewer; match = sex)
+    r = t[t.item .== "pooled_mean", :][1, :]
+    @test r.cross_match > 0.03
+    @test abs(r.interviewer_only) < 0.01
+    # standard NSUM: nothing anywhere
+    base = simulate_data(StandardNSUM(), θ, d; rng = Xoshiro(32))
+    r0 = interviewer_decomposition(base, interviewer; match = sex)
+    r0 = r0[r0.item .== "pooled_mean", :][1, :]
+    @test abs(r0.cross_match) < 0.01 && abs(r0.interviewer_only) < 0.01
+end
+
+if isdir(joinpath(@__DIR__, "..", "data", "DHS", "RWIQ6AFL"))
+    @testset "ESPHS DHS microdata loader" begin
+        pub, _ = load_esphs()
+        meal, sm = load_esphs_dhs(version = :meal)
+        st, _ = load_esphs_dhs(version = :standard)
+        @test (meal.design.n, st.design.n) == (2395, 2270)   # after dropping DHS missing codes (99)
+        @test nclusters(meal.design) == 130 && meal.design.instrument == ESPHS_INSTRUMENT
+        @test all(in(1:2), sm.qsex) && length(unique(sm.qintnum)) == 30
+        # the public file is the Meal version: hidden-population means agree
+        hb = hidden_block
+        @test vec(mean(hb(pub); dims = 1)) ≈ vec(mean(hb(meal); dims = 1)) atol = 0.002
+        @test mean(st.Y) > 1.5 * mean(meal.Y)          # the acquaintance definition gives larger counts
+        @test maximum(meal.Y) <= 95                     # the instrument top-codes at 95
+    end
+else
+    @info "data/DHS not present: skipping the DHS microdata tests"
+end
+
 @testset "ESPHS loader" begin
     data, survey = load_esphs()
     dsg = data.design
@@ -139,6 +330,14 @@ end
     @test d0.design.n == 2406
     dt, _ = load_esphs(topcode = 30)
     @test maximum(dt.Y) <= 30
+    @test dsg.instrument == ESPHS_INSTRUMENT
+    o, g = answer_order(dsg)
+    @test o == 1:26                       # known columns are already in q-number order
+    @test sum(g) == 32                    # q207, q211, q213, then q226 + q302–q329 before q402
+    @test g[23] == 29
+    sub = esphs_subdesign(500; rng = Xoshiro(1), design = dsg)
+    @test sub.n >= 500 && sub.instrument == ESPHS_INSTRUMENT
+    @test all(count(==(c), sub.cluster) == count(==(c), dsg.cluster) for c in unique(sub.cluster))
 end
 
 @testset "estimator forward pass and coverage helpers" begin

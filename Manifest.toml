@@ -1,8 +1,8 @@
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.12.6"
+julia_version = "1.12.2"
 manifest_format = "2.0"
-project_hash = "9159231a090c907258aff918f0cf34d02ade3fbb"
+project_hash = "d431d2ab40f9d0bbb1f9d3531cc92119955c6278"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "bbc22a9a08a0ef6460041086d8a7b27940ed4ffd"
@@ -1846,7 +1846,7 @@ version = "0.3.4"
 
 [[deps.MozillaCACerts_jll]]
 uuid = "14a3606d-f60d-562e-9121-12d972cd8159"
-version = "2025.11.4"
+version = "2025.5.20"
 
 [[deps.MuladdMacro]]
 git-tree-sha1 = "cac9cc5499c25554cba55cd3c30543cff5ca4fab"
@@ -1944,7 +1944,7 @@ version = "0.1.4"
     cuDNN = "02a925ec-e4fe-4b08-9a7e-0d78e3d38ccd"
 
 [[deps.NeuralNSUM]]
-deps = ["BSON", "CSV", "CairoMakie", "DataFrames", "Distributions", "Flux", "MCMCChains", "NeuralEstimators", "Turing"]
+deps = ["BSON", "CSV", "CairoMakie", "DataFrames", "Dates", "Distributions", "Flux", "LinearAlgebra", "MCMCChains", "NeuralEstimators", "Printf", "Random", "Statistics", "TOML", "Turing"]
 path = "."
 uuid = "c5d2a64d-8739-4084-b2db-b4072d3d75b7"
 version = "0.2.0"
@@ -2167,7 +2167,7 @@ version = "0.46.4+0"
 [[deps.Pkg]]
 deps = ["Artifacts", "Dates", "Downloads", "FileWatching", "LibGit2", "Libdl", "Logging", "Markdown", "Printf", "Random", "SHA", "TOML", "Tar", "UUIDs", "p7zip_jll"]
 uuid = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
-version = "1.12.1"
+version = "1.12.0"
 weakdeps = ["REPL"]
 
     [deps.Pkg.extensions]

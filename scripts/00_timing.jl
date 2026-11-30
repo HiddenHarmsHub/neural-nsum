@@ -5,10 +5,10 @@ using NeuralNSUM, Random, Statistics, DataFrames, Distributions
 
 esphs, _ = load_esphs()
 prior_toy = default_sim_prior()
-prior_rw = NSUMPrior(Uniform(3, 5), Uniform(0.5, 2.5),
-                     [PrevalencePrior(Uniform(-5, -1.5), :log10p) for _ in 1:4])
-designs = [("toy n=500", toy_design(), prior_toy), ("ESPHS n=$(esphs.design.n)", esphs.design, prior_rw)]
-models = [StandardNSUM(), StandardNSUM(count = :poisson), SBMNSUM(), LatentSpaceNSUM(), RecallSubsetNSUM()]
+prior_rw = esphs_sim_prior()
+designs = [("toy n=500", toy_design(cluster_size = 20), prior_toy), ("ESPHS n=$(esphs.design.n)", esphs.design, prior_rw)]
+models = [StandardNSUM(), StandardNSUM(count = :poisson), SBMNSUM(), LatentSpaceNSUM(), RecallSubsetNSUM(),
+          ClusteredNSUM(), ClusteredNSUM(community = :latent), SeqRecallNSUM()]
 rows = NamedTuple[]
 for (dname, design, prior) in designs, m in models
     rng = Xoshiro(1)
