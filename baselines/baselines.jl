@@ -9,21 +9,26 @@
 #   "cluster_re"        cluster random-effects NSUM — tractable competitor to ClusteredNSUM
 #   "concave_heap"      concave reporting curve + heaping as interval censoring — tractable
 #                       competitor to SeqRecallNSUM
+#   "zheng_od"          Zheng, Salganik & Gelman (2006) overdispersed NSUM — published competitor
+#   "laga_corr"         Laga, Bao & Niu (2023) correlated NSUM — published competitor
 # Each returns (draws::d × N, chain, seconds), with θ = [μ_d, σ_d, log p_k].
 
 using Distributions: SpecialFunctions
-using .SpecialFunctions: loggamma
+using .SpecialFunctions: loggamma, digamma
 
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "hmc_standard.jl"))
 include(joinpath(@__DIR__, "hmc_sbm.jl"))
 include(joinpath(@__DIR__, "tractable.jl"))
+include(joinpath(@__DIR__, "published.jl"))
 
 const BASELINES = Dict{String, Function}(
     "standard_poisson" => (data, prior, model; kw...) -> fit_hmc_standard(data, prior; kw...),
     "sbm_poisson" => fit_hmc_sbm,
     "cluster_re" => fit_cluster_re,
     "concave_heap" => fit_concave_heap,
+    "zheng_od" => fit_zheng_od,
+    "laga_corr" => fit_laga_corr,
 )
 
 """

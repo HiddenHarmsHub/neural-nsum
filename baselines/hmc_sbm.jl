@@ -64,8 +64,6 @@ end
 # P arrives as a Matrix{TrackedReal} (assembled with hcat from the Dirichlet
 # blocks); log d and log π as TrackedArrays.
 const _TrackedMat = Union{ReverseDiff.TrackedArray, AbstractMatrix{<:ReverseDiff.TrackedReal}}
-_rdval(x::ReverseDiff.TrackedArray) = ReverseDiff.value(x)
-_rdval(x::AbstractArray{<:ReverseDiff.TrackedReal}) = ReverseDiff.value.(x)
 
 function sbm_mixture_loglik(log_d::ReverseDiff.TrackedArray, P::_TrackedMat, logπ::ReverseDiff.TrackedArray, Y::AbstractMatrix)
     tp = ReverseDiff.tape(log_d, P, logπ)

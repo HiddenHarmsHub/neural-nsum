@@ -58,11 +58,13 @@ comparison; others → `competitors.csv`).
 | `sbm_poisson` | `SBMNSUM(count = :poisson)` | gold standard for `pc_sbm_sub500` (blocks summed out, with a mode search) |
 | `cluster_re` | — | competitor for the clustered models (cluster random-effects NSUM) |
 | `concave_heap` | — | competitor for the SeqRecall models (concave curve, heaping as interval censoring) |
+| `zheng_od` | — | published competitor for every model: Zheng, Salganik & Gelman (2006) overdispersed NSUM |
+| `laga_corr` | — | published competitor for every model: Laga, Bao & Niu (2023) correlated NSUM |
 
 ```bash
 GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh pc_sbm_sub500 --hmc                   # second positive control
-GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh clustered_esphs --baseline cluster_re --baseline standard_poisson
-GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh seqrecall_esphs --baseline concave_heap
+GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh clustered_esphs --baseline cluster_re --baseline standard_poisson --baseline zheng_od
+GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh seqrecall_esphs --baseline concave_heap --baseline zheng_od
 ```
 
 Measured cost per fit (4 chains × (1000 + 1000) on 4 threads, 500-respondent subdesign):
@@ -72,13 +74,15 @@ Measured cost per fit (4 chains × (1000 + 1000) on 4 threads, 500-respondent su
 | `standard_poisson` | 0.5–1 min | |
 | `sbm_poisson` | 3–5 min | includes the EM starts and 8 exploration chains |
 | `cluster_re` | 10–15 min | |
-| `concave_heap` | about 2 h | estimated from 57 min at 500 + 500 |
+| `concave_heap` | about 20 min | |
+| `zheng_od` | about 7 min | |
+| `laga_corr` | about 90 min | n × K latents; a few divergences (15 of 4000 draws) are typical |
 
 A fit that misses R̂ < 1.01 or ESS > 400 is refitted once with 2000 warm-up iterations
 (about 1.5× the cost). Fits at the ESPHS design (n = 2405) cost roughly 5× more. The default
-array (40 tasks, 5 fits each, 12 h) is enough for everything except `concave_heap` at ESPHS
-(about 10 h per fit); give it one fit per task:
-`sbatch --array=1-200 --time=24:00:00 slurm/hmc.sbatch seqrecall_esphs concave_heap`.
+array (40 tasks, 5 fits each, 12 h) is enough for everything except `laga_corr` at ESPHS
+(about 7–8 h per fit); give it one fit per task:
+`sbatch --array=1-200 --time=24:00:00 slurm/hmc.sbatch clustered_esphs laga_corr`.
 
 To fit the baselines to the real ESPHS data for the Rwanda forest plot:
 `sbatch -A <account> -p <cpu-partition> -c 4 --time=24:00:00 --wrap "julia --project=. -t 4 scripts/22_baselines_esphs.jl"`

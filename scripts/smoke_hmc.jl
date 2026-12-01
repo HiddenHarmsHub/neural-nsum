@@ -4,7 +4,8 @@
 # 1. Gradient check: every baseline's compiled ReverseDiff gradient against ForwardDiff, at two
 #    points (the second catches a compiled tape replaying stale values, which is what
 #    ReverseDiff's own @grad_from_chainrules does with the SBM mixture primitive).
-# 2. A short fit of each baseline (standard Poisson, Poisson SBM, cluster RE, concave + heaping).
+# 2. A short fit of each baseline (standard Poisson, Poisson SBM, cluster RE, concave + heaping,
+#    Zheng et al. 2006, Laga et al. 2023).
 using NeuralNSUM, Random, DataFrames, Statistics
 include(joinpath(@__DIR__, "..", "baselines", "baselines.jl"))
 using Turing: DynamicPPL
@@ -14,7 +15,8 @@ prior = esphs_sim_prior()
 design = esphs_subdesign(150; rng = Xoshiro(20261204))
 pp, ps = _p_priors(prior)
 cases = [("standard_poisson", StandardNSUM(count = :poisson)), ("sbm_poisson", SBMNSUM(count = :poisson)),
-         ("cluster_re", ClusteredNSUM()), ("concave_heap", SeqRecallNSUM())]
+         ("cluster_re", ClusteredNSUM()), ("concave_heap", SeqRecallNSUM()),
+         ("zheng_od", ClusteredNSUM()), ("laga_corr", ClusteredNSUM())]
 
 println("Gradient check (compiled ReverseDiff vs ForwardDiff):")
 for (method, m) in cases
@@ -30,6 +32,10 @@ for (method, m) in cases
         cid, sizes = cluster_index(design); M = zeros(length(sizes), n)
         for i in 1:n; M[cid[i], i] = 1.0; end
         cluster_re_nsum(r, M * Y, M, design.p_known, n, length(sizes), prior.μ_d, prior.σ_d, pp, ps)
+    elseif method == "zheng_od"
+        zheng_od_nsum(Y, design.p_known, n, prior.μ_d, prior.σ_d, pp, ps)
+    elseif method == "laga_corr"
+        laga_corr_nsum(permutedims(Y), design.p_known, n, prior.μ_d, prior.σ_d, pp, ps)
     else
         ex, h5, h10 = heaping_intervals(data.Y)
         concave_heap_nsum(ex, h5, h10, design.p_known, n, prior.μ_d, prior.σ_d, pp, ps)

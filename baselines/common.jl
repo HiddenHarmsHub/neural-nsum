@@ -64,3 +64,50 @@ function hmc_diagnostics_ok(chain, Kh::Int; rhat::Float64 = 1.01, ess::Float64 =
     rmax = maximum(df.rhat); emin = minimum(df.ess_bulk)
     (rmax < rhat && emin > ess, rmax, emin)
 end
+
+# ---- custom ReverseDiff primitives ------------------------------------------------------------
+#
+# A primitive is a subtype of `RDPrimitive` with two methods:
+#   prim_forward(f, vals, consts) -> value                  (vals: plain arrays for the tracked inputs)
+#   prim_grads(f, vals, consts)   -> tuple of ∂value/∂vals  (same shapes as vals)
+# `rd_call(f, tracked, consts)` records it as one tape instruction. Unlike ReverseDiff.@grad and
+# @grad_from_chainrules, the forward pass recomputes from the current input values every time,
+# so the primitive is correct on compiled tapes (theirs replay the recording-time pullback).
+# Inputs may be TrackedArrays or arrays of TrackedReals (e.g. from hcat or indexing).
+
+abstract type RDPrimitive end
+
+const _RDArr = Union{ReverseDiff.TrackedArray, AbstractArray{<:ReverseDiff.TrackedReal}}
+_rdval(x::ReverseDiff.TrackedArray) = ReverseDiff.value(x)
+_rdval(x::AbstractArray{<:ReverseDiff.TrackedReal}) = ReverseDiff.value.(x)
+_rdval(x::AbstractArray) = x
+_rdinc!(x::_RDArr, g) = ReverseDiff.increment_deriv!(x, g)
+_rdinc!(x, g) = nothing
+_rdpull!(x::_RDArr) = ReverseDiff.pull_value!(x)
+_rdpull!(x) = nothing
+
+function rd_call(f::RDPrimitive, tracked::Tuple, consts::Tuple)
+    tp = ReverseDiff.tape(tracked...)
+    v = prim_forward(f, map(_rdval, tracked), consts)
+    out = ReverseDiff.track(v, tp)
+    ReverseDiff.record!(tp, ReverseDiff.SpecialInstruction, f, (tracked..., consts...), out, Ref{Any}(length(tracked)))
+    out
+end
+
+function ReverseDiff.special_forward_exec!(ins::ReverseDiff.SpecialInstruction{<:RDPrimitive})
+    nt = ins.cache[]
+    tracked = ins.input[1:nt]; consts = ins.input[(nt + 1):end]
+    foreach(_rdpull!, tracked)
+    ReverseDiff.value!(ins.output, prim_forward(ins.func, map(_rdval, tracked), consts))
+    nothing
+end
+
+function ReverseDiff.special_reverse_exec!(ins::ReverseDiff.SpecialInstruction{<:RDPrimitive})
+    nt = ins.cache[]
+    tracked = ins.input[1:nt]; consts = ins.input[(nt + 1):end]
+    Δ = ReverseDiff.deriv(ins.output)
+    gs = prim_grads(ins.func, map(_rdval, tracked), consts)
+    foreach((t, g) -> _rdinc!(t, Δ .* g), tracked, gs)
+    ReverseDiff.unseed!(ins.output)
+    nothing
+end

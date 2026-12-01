@@ -68,8 +68,42 @@ end
 
 # ---- concave reporting curve + heaping as interval censoring --------------------------------
 
-# NegBin(mean μ, size r) log-pmf, written out so that ReverseDiff can differentiate it
+# NegBin(mean μ, size r) log-pmf
 _nb_logpmf(y, μ, r) = loggamma(y + r) - loggamma(r) - loggamma(y + 1) + r * log(r / (r + μ)) + y * log(μ / (r + μ))
+_nb_dμ(y, μ, r) = y / μ - (y + r) / (r + μ)
+_nb_dr(y, μ, r) = digamma(y + r) - digamma(r) + log(r / (r + μ)) + (μ - y) / (r + μ)
+
+# NegBin likelihood primitives with analytic gradients. Traced cell by cell, loggamma cost
+# about 35 ms per gradient at n = 500 (zheng_od); see RDPrimitive in common.jl.
+
+"""
+    nb_loglik(y, μ, r) = Σ NegBin log-pmf(y; mean μ, size r), elementwise over equal-shaped arrays.
+"""
+nb_loglik(y, μ, r) = sum(_nb_logpmf.(y, μ, r))
+struct NBSum <: RDPrimitive end
+prim_forward(::NBSum, (μ, r), (y,)) = sum(_nb_logpmf.(y, μ, r))
+prim_grads(::NBSum, (μ, r), (y,)) = (_nb_dμ.(y, μ, r), _nb_dr.(y, μ, r))
+nb_loglik(y, μ::_RDArr, r::_RDArr) = rd_call(NBSum(), (μ, r), (y,))
+nb_loglik(y, μ::_RDArr, r::AbstractArray) = rd_call(NBSum(), (μ, r), (y,))
+nb_loglik(y, μ::AbstractArray, r::_RDArr) = rd_call(NBSum(), (μ, r), (y,))
+
+"""
+    nb_interval_loglik(lo, w, μ, r) = Σ_j log Σ_{v=0}^{w−1} NegBin pmf(lo_j + v; μ_j, r_j)
+"""
+function nb_interval_loglik(lo, w, μ, r)
+    L = _nb_logpmf.(lo .+ (0:(w - 1))', μ, r)
+    m = maximum(L; dims = 2)
+    sum(m) + sum(log.(sum(exp.(L .- m); dims = 2)))
+end
+struct NBInterval <: RDPrimitive end
+prim_forward(::NBInterval, (μ, r), (lo, w)) = nb_interval_loglik(lo, w, μ, r)
+function prim_grads(::NBInterval, (μ, r), (lo, w))
+    V = lo .+ (0:(w - 1))'
+    L = _nb_logpmf.(V, μ, r)
+    W = exp.(L .- maximum(L; dims = 2)); W ./= sum(W; dims = 2)          # weights within each interval
+    (vec(sum(W .* _nb_dμ.(V, μ, r); dims = 2)), vec(sum(W .* _nb_dr.(V, μ, r); dims = 2)))
+end
+nb_interval_loglik(lo, w, μ::_RDArr, r::_RDArr) = rd_call(NBInterval(), (μ, r), (lo, w))
 
 """
     heaping_intervals(Y) -> (exact, h5, h10)
@@ -110,17 +144,11 @@ end
     rk = exp.(logr)
     curve = lpref .+ b .* (logp .- lpref)               # K
     # exact cells
-    μe = exp.(log_d[ex[1]] .+ curve[ex[2]])
-    ll = sum(_nb_logpmf.(ex[3], μe, rk[ex[2]]))
-    # heaped cells: log Σ_{v ∈ interval} pmf(v), shifted by the interval midpoint for stability
-    for (h, w, mid) in ((h5, 5, 3), (h10, 10, 6))
+    ll = nb_loglik(ex[3], exp.(log_d[ex[1]] .+ curve[ex[2]]), rk[ex[2]])
+    # heaped cells: log Σ_{v ∈ interval} pmf(v)
+    for (h, w) in ((h5, 5), (h10, 10))
         isempty(h[1]) && continue
-        μh = exp.(log_d[h[1]] .+ curve[h[2]])
-        rh = rk[h[2]]
-        V = h[3] .+ (0:(w - 1))'                          # n_h × w values
-        L = _nb_logpmf.(V, μh, rh)
-        sh = L[:, mid]
-        ll += sum(sh .+ log.(sum(exp.(L .- sh); dims = 2)))
+        ll += nb_interval_loglik(h[3], w, exp.(log_d[h[1]] .+ curve[h[2]]), rk[h[2]])
     end
     Turing.@addlogprob! ll
     return logp_h
