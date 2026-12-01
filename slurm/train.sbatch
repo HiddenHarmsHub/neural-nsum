@@ -7,13 +7,13 @@
 #
 # Uses config/experiments/<config>.toml; writes output/models/<config>/member_<m>/.
 # CPU threads simulate training data in the background (a Prefetcher) while
-# the GPU trains. Training is simulation-bound on a GPU, so if your A100 nodes
-# have spare cores, raise --cpus-per-task (e.g. 32) for faster epochs.
+# the GPU trains. Training is simulation-bound on a GPU, so use every core the
+# GPU allocation allows (18 per GPU on BlueBEAR).
 #SBATCH --job-name=nnsum-train
 #SBATCH --array=1-5
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=16
+#SBATCH --cpus-per-task=18
 #SBATCH --mem=64G
 #SBATCH --time=24:00:00
 #SBATCH --gres=gpu:1

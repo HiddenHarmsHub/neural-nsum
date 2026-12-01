@@ -40,7 +40,7 @@ Or step by step:
 
 | job | resources | what it does |
 |---|---|---|
-| `train.sbatch <config>` | array 1–5, 1 GPU + 16 CPUs each, ≤ 24 h | one ensemble member per task: NBE, then NPE on the frozen summary |
+| `train.sbatch <config>` | array 1–5, 1 GPU + 18 CPUs each (the per-GPU limit), ≤ 24 h | one ensemble member per task: NBE, then NPE on the frozen summary |
 | `hmc.sbatch <config> [method]` | array 1–40, 4 CPUs each, ≤ 12 h | NUTS on the first `N_hmc` test sets (resumable); see section 3 |
 | `assess.sbatch <config>` | 1 GPU + 16 CPUs, ≤ 4 h | G2 diagnostics, plus the HMC comparison if HMC output exists |
 
