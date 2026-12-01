@@ -4,16 +4,11 @@
 set -euo pipefail
 
 # ---- site ---------------------------------------------------------------------
-# Julia 1.12.2 (must match Manifest.toml). Either load a module...
-#   module purge
-#   module load Julia/1.12.2
-# ...or use juliaup, if it is installed in your home directory:
-#   export PATH="$HOME/.juliaup/bin:$PATH"
-#
-# CUDA: by default CUDA.jl downloads its own CUDA 12.6 runtime (artifact) during
-# instantiation. If GPU nodes have no internet access, use the cluster toolkit
-# instead: set CUDA_LOCAL_TOOLKIT=1 before instantiating and load the module here:
-#   module load CUDA/12.6.0
+module purge; module load bluebear
+module load bear-apps/2024a
+module load Julia/1.12.2-linux-x86_64
+module load CUDA/12.6.0
+
 export CUDA_LOCAL_TOOLKIT="${CUDA_LOCAL_TOOLKIT:-0}"
 
 # Package depot: somewhere with a few GB of space that compute nodes can read.
