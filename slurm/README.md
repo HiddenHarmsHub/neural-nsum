@@ -41,12 +41,50 @@ Or step by step:
 | job | resources | what it does |
 |---|---|---|
 | `train.sbatch <config>` | array 1–5, 1 GPU + 16 CPUs each, ≤ 24 h | one ensemble member per task: NBE, then NPE on the frozen summary |
-| `hmc.sbatch <config>` | array 1–40, 4 CPUs each, ≤ 12 h | NUTS on the first `N_hmc` test sets (resumable) |
+| `hmc.sbatch <config> [method]` | array 1–40, 4 CPUs each, ≤ 12 h | NUTS on the first `N_hmc` test sets (resumable); see section 3 |
 | `assess.sbatch <config>` | 1 GPU + 16 CPUs, ≤ 4 h | G2 diagnostics, plus the HMC comparison if HMC output exists |
 
 Resubmit a single failed member with `sbatch --array=<m> slurm/train.sbatch <config>`.
 
-## 3. Size and budget sweep (with the positive control)
+## 3. Likelihood baselines
+
+`--hmc` runs the config model's exact method; `--baseline <method>` adds a competitor. Both
+go into the assessment's dependency, and `11_assess.jl` reads them (HMC → the gold-standard
+comparison; others → `competitors.csv`).
+
+| method | exact for | used as |
+|---|---|---|
+| `standard_poisson` | `StandardNSUM(count = :poisson)` | gold standard for `pc_standard_sub500`; naive baseline elsewhere |
+| `sbm_poisson` | `SBMNSUM(count = :poisson)` | gold standard for `pc_sbm_sub500` (blocks summed out, with a mode search) |
+| `cluster_re` | — | competitor for the clustered models (cluster random-effects NSUM) |
+| `concave_heap` | — | competitor for the SeqRecall models (concave curve, heaping as interval censoring) |
+
+```bash
+GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh pc_sbm_sub500 --hmc                   # second positive control
+GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh clustered_esphs --baseline cluster_re --baseline standard_poisson
+GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh seqrecall_esphs --baseline concave_heap
+```
+
+Measured cost per fit (4 chains × (1000 + 1000) on 4 threads, 500-respondent subdesign):
+
+| method | per fit | notes |
+|---|---|---|
+| `standard_poisson` | 0.5–1 min | |
+| `sbm_poisson` | 3–5 min | includes the EM starts and 8 exploration chains |
+| `cluster_re` | 10–15 min | |
+| `concave_heap` | about 2 h | estimated from 57 min at 500 + 500 |
+
+A fit that misses R̂ < 1.01 or ESS > 400 is refitted once with 2000 warm-up iterations
+(about 1.5× the cost). Fits at the ESPHS design (n = 2405) cost roughly 5× more. The default
+array (40 tasks, 5 fits each, 12 h) is enough for everything except `concave_heap` at ESPHS
+(about 10 h per fit); give it one fit per task:
+`sbatch --array=1-200 --time=24:00:00 slurm/hmc.sbatch seqrecall_esphs concave_heap`.
+
+To fit the baselines to the real ESPHS data for the Rwanda forest plot:
+`sbatch -A <account> -p <cpu-partition> -c 4 --time=24:00:00 --wrap "julia --project=. -t 4 scripts/22_baselines_esphs.jl"`
+(after `source slurm/env.sh`; or run it on any 4-core machine).
+
+## 4. Size and budget sweep (with the positive control)
 
 ```bash
 GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh pc_standard_sub500 --hmc   # note the HMC array job id it prints
@@ -57,7 +95,7 @@ This trains one member of each `pc_sweep_*` config (S, M, L and XL networks; M w
 per-epoch budget), assesses each against the positive control's HMC fits, and writes
 `results/sweep/` (table, figure and summary).
 
-## 4. Analyses on trained ESPHS-design ensembles
+## 5. Analyses on trained ESPHS-design ensembles
 
 ```bash
 sbatch -A <account> -p <gpu-partition> slurm/analysis.sbatch scripts/20_rwanda.jl     # ESPHS estimates, OOD, forest plot
@@ -71,8 +109,11 @@ Both default to the five ladder configs and skip any that are not trained yet.
 1. `pc_standard_sub500 --hmc`: the positive control. If the NBE cannot match
    HMC's calibration on a well-specified, tractable model, nothing downstream
    is meaningful.
-2. `standard_esphs`, `sbm_esphs`, `clustered_esphs`, `seqrecall_esphs`,
-   `seqrecall_vis_esphs`: the ladders at the ESPHS design.
+2. `pc_sbm_sub500 --hmc`: the second positive control, with nuisance structure.
+3. `standard_esphs`, `sbm_esphs`, `clustered_esphs`, `seqrecall_esphs`,
+   `seqrecall_vis_esphs`: the ladders at the ESPHS design, with their competitors
+   (section 3).
 
 Run `smoke` locally first (`julia --project=. -t 8 scripts/10_train.jl smoke 1`) after
-any code change; it takes a few minutes on CPU.
+any code change; it takes a few minutes on CPU. After changing a baseline, run
+`julia --project=. -t 4 scripts/smoke_hmc.jl` (gradient checks plus short fits, about 5 min).

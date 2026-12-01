@@ -4,8 +4,15 @@
 # code as the neural estimators.
 #
 # cluster_re    (vs ClusteredNSUM) Cluster random-effects NSUM:
-#                 y_ik ~ Poisson(d_i p_k exp(u_ck − s_k²/2)),  u_ck ~ N(0, s_k²),  s_k ~ Exp(mean 0.5).
-#               The −s_k²/2 keeps E[exp(u)] = 1, so p_k remains the marginal prevalence.
+#                 y_ik ~ Poisson(d_i p_k exp(u_ck − Var(u_ck)/2)),  u_ck = s_k (v_ck − v̄_c),
+#                 v_ck ~ N(0, 1),  s_k ~ Exp(mean 0.5).
+#               The variance term keeps E[exp(u)] = 1, so p_k remains the marginal prevalence.
+#               v is centred across items within each cluster: a shift common to all of a
+#               cluster's items is not identified separately from that cluster's degree
+#               level, so centring gives the cluster level to degree, as ρ_d does in
+#               ClusteredNSUM. Degrees are centred (log d_i ~ N(μ_d, σ_d)): each d_i is well
+#               identified by its 26 counts, and the non-centred form mixed slowly on μ_d,
+#               σ_d and the high-degree z_i (R̂ 1.015, ESS 367 → R̂ 1.004, ESS 647).
 #               Fitted through cluster sufficient statistics (cluster column totals and cluster
 #               degree sums). It captures cluster-level over-dispersion, but not the
 #               discrete "same few people" structure of shared pools.
@@ -28,15 +35,14 @@
     σ_d ~ σ_prior
     x ~ arraydist(p_priors)
     logp_h = _logp(x, p_scales)
-    z ~ filldist(Normal(), n)
+    log_d ~ filldist(Normal(μ_d, σ_d), n)              # centred: each d_i is well identified by its 26 counts
     s ~ filldist(Exponential(0.5), K)
     v ~ filldist(Normal(), C, K)                       # non-centred: u_ck = s_k v_ck
     logp = vcat(log.(p_known), logp_h)
-    log_d = μ_d .+ σ_d .* z
     D = M * exp.(log_d)                                # C: sum of degrees per cluster
-    U = v .* s'                                        # C × K
-    Turing.@addlogprob! sum(r .* log_d) + sum(Ycl .* (logp' .+ U)) -
-                        sum(exp.(logp' .+ U .- (s .^ 2)' ./ 2) .* D)
+    vc = v .- mean(v; dims = 2)                        # centred across items: Var = 1 − 1/K
+    η = logp' .+ vc .* s' .- (1 - 1 / K) .* (s .^ 2)' ./ 2   # C × K log rate per unit degree
+    Turing.@addlogprob! sum(r .* log_d) + sum(Ycl .* η) - sum(exp.(η) .* D)
     return logp_h
 end
 

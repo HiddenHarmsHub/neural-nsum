@@ -3,7 +3,9 @@
 # priors on their own scales, so θ is extracted the same way for all of them.
 
 using Turing, MCMCChains, Random, DataFrames, Statistics, LinearAlgebra
+using Turing: DynamicPPL
 using ReverseDiff
+import ChainRulesCore
 using NeuralNSUM: NSUMPrior, PrevalencePrior, ARDData, ARDDesign, known_block, hidden_block,
                   K_known, K_hidden, cluster_index
 
@@ -13,16 +15,26 @@ _logp(x, scales) = [s === :p ? log(x[k]) : s === :log10p ? x[k] * log(10) : x[k]
 _p_priors(prior::NSUMPrior) = ([pp.dist for pp in prior.p], [pp.scale for pp in prior.p])
 
 """
-    run_nuts(model; n_warmup, n_samples, n_chains, target_accept, rng, compile = true) -> (chain, seconds)
+    run_nuts(model; n_warmup, n_samples, n_chains, target_accept, rng, compile = true,
+             initial_params = nothing) -> (chain, seconds)
 
 NUTS with reverse-mode AD (ReverseDiff). `compile = true` records the tape once, which is
-valid only when the log density has no value-dependent branches.
+valid only when the log density has no value-dependent branches. BLAS runs single-threaded
+during sampling.
 """
 function run_nuts(model; n_warmup::Int, n_samples::Int, n_chains::Int, target_accept::Float64,
-                  rng, compile::Bool = true)
+                  rng, compile::Bool = true, initial_params = nothing)
     sampler = NUTS(n_warmup, target_accept; adtype = AutoReverseDiff(; compile))
-    t = @elapsed chain = sample(rng, model, sampler, MCMCThreads(), n_samples, n_chains;
-                                progress = false, chain_type = MCMCChains.Chains)
+    nb = BLAS.get_num_threads()
+    local chain
+    BLAS.set_num_threads(1)              # chains run on Julia threads; small BLAS calls only lose from threading
+    t = try
+        kw = initial_params === nothing ? (;) : (; initial_params)
+        @elapsed chain = sample(rng, model, sampler, MCMCThreads(), n_samples, n_chains;
+                                progress = false, chain_type = MCMCChains.Chains, kw...)
+    finally
+        BLAS.set_num_threads(nb)
+    end
     chain, t
 end
 
