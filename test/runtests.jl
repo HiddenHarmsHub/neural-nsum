@@ -450,6 +450,7 @@ end
 
 # The exact SeqRecall likelihood (baselines/seqrecall_exact.jl; no Turing needed).
 module SRExact
+    using Random
     using Distributions: SpecialFunctions
     using .SpecialFunctions: loggamma
     include(joinpath(@__DIR__, "..", "baselines", "seqrecall_exact.jl"))

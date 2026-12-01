@@ -57,6 +57,38 @@ function heap_prob(y::Integer, m, s; h5, h10, t5, t10)
     P
 end
 
+# value and derivatives (∂/∂m, ∂/∂s) of P(lo ≤ z < hi), log z ~ N(m, s)
+_φ(x) = isinf(x) ? 0.0 : exp(-x^2 / 2) / sqrt(2π)
+_xφ(x) = isinf(x) ? 0.0 : x * exp(-x^2 / 2) / sqrt(2π)
+function _lnprob_d(lo, hi, m, s)
+    hi <= lo && return (0.0, 0.0, 0.0)
+    a = lo <= 0 ? -Inf : (log(lo) - m) / s
+    b = isinf(hi) ? Inf : (log(hi) - m) / s
+    (_Φdiff(a, b), (_φ(a) - _φ(b)) / s, (_xφ(a) - _xφ(b)) / s)
+end
+_lnprob_cap_d(lo, hi, cl, ch, m, s) = _lnprob_d(max(lo, cl), min(hi, ch), m, s)
+
+"""
+    heap_prob_grad(y, m, s; h5, h10, t5, t10) -> (P, ∂P/∂m, ∂P/∂s, ∂P/∂h5, ∂P/∂h10)
+"""
+function heap_prob_grad(y::Integer, m, s; h5, h10, t5, t10)
+    lo1 = max(y - 0.5, 0.0); hi1 = y + 0.5
+    A = _lnprob_cap_d(lo1, hi1, 0.0, t5, m, s)        # coefficient 1
+    B = _lnprob_cap_d(lo1, hi1, t5, t10, m, s)        # (1 − h5)
+    Cc = _lnprob_cap_d(lo1, hi1, t10, Inf, m, s)      # (1 − h10)(1 − h5)
+    D = y % 5 == 0 ? _lnprob_cap_d(y - 2.5, y + 2.5, t5, t10, m, s) : (0.0, 0.0, 0.0)    # h5
+    E = y % 5 == 0 ? _lnprob_cap_d(y - 2.5, y + 2.5, t10, Inf, m, s) : (0.0, 0.0, 0.0)   # (1 − h10) h5
+    H = y % 10 == 0 ? _lnprob_cap_d(y - 5.0, y + 5.0, t10, Inf, m, s) : (0.0, 0.0, 0.0) # h10
+    w = (1.0, 1 - h5, (1 - h10) * (1 - h5), h5, (1 - h10) * h5, h10)
+    T = (A, B, Cc, D, E, H)
+    P = sum(w[j] * T[j][1] for j in 1:6)
+    dm = sum(w[j] * T[j][2] for j in 1:6)
+    ds = sum(w[j] * T[j][3] for j in 1:6)
+    dh5 = -B[1] - (1 - h10) * Cc[1] + D[1] + (1 - h10) * E[1]
+    dh10 = -(1 - h5) * Cc[1] - h5 * E[1] + H[1]
+    (P, dm, ds, dh5, dh10)
+end
+
 # ---- one cell: log P(y, regime | F) with x summed out ---------------------------------------
 
 _logpois(x, λ) = x * log(λ) - λ - loggamma(x + 1.0)
@@ -122,34 +154,73 @@ range the regime factor changes the ratio between two terms by at most κ log(1 
 struct CellTable
     xe::Vector{Float64}; le::Vector{Float64}     # enumeration: log(1 + x), lp_x
     xs::Vector{Float64}; ls::Vector{Float64}     # estimation
+    ie::Vector{Int}; is::Vector{Int}             # the x values themselves
 end
 const PRUNE = 60.0
 
-function _prune(lx, lp)
-    isempty(lp) && return lx, lp
+function _prune(lx, lp, ix)
+    isempty(lp) && return lx, lp, ix
     mx = maximum(lp)
     keep = lp .> mx - PRUNE
-    lx[keep], lp[keep]
+    lx[keep], lp[keep], ix[keep]
 end
 
+const CELL_EXTENDED = Threads.Atomic{Int}(0)      # how often a table had to grow beyond x_range
+
+# log Poisson × observation probability of x, for each regime (−Inf where impossible)
+function _cell_terms(x, y, λ, lqk, bk, ζ, sε, h5, h10, t5, t10)
+    lpx = _logpois(x, λ)
+    le = x >= y ? lpx + _logbinom(y, x, lqk) : -Inf
+    ls = if x == 0
+        y == 0 ? lpx : -Inf
+    else
+        ph = heap_prob(y, ζ * log(x) + bk, sε; h5, h10, t5, t10)
+        ph > 0 ? lpx + log(ph) : -Inf
+    end
+    le, ls
+end
+
+"""
+    cell_table(y, cp, rp) -> CellTable
+
+The x terms start from `x_range(λ, y)` and the range is then grown (doubling) on either side
+until the terms at both edges are more than `PRUNE` nats below the largest term. When the
+answer is far from what the Poisson bulk predicts (a large heaped estimate with small s_ε, or
+an enumeration with low recall), the posterior for x lies outside the bulk, and a fixed range
+would drop the dominant terms.
+"""
 function cell_table(y::Integer, cp, rp)
     λ, lqk, bk = cp
     α, κ, γ, ζ, sε, h5, h10, t5, t10 = rp
-    xe = Float64[]; le = Float64[]; xs = Float64[]; ls = Float64[]
-    for x in x_range(λ, y)
-        lpx = _logpois(x, λ)
-        if x >= y
-            push!(xe, log1p(x)); push!(le, lpx + _logbinom(y, x, lqk))
-        end
-        if x == 0
-            y == 0 && (push!(xs, 0.0); push!(ls, lpx))
-        else
-            ph = heap_prob(y, ζ * log(x) + bk, sε; h5, h10, t5, t10)
-            ph > 0 && (push!(xs, log1p(x)); push!(ls, lpx + log(ph)))
-        end
+    r = x_range(λ, y)
+    lo, hi = first(r), last(r)
+    terms(x) = _cell_terms(x, y, λ, lqk, bk, ζ, sε, h5, h10, t5, t10)
+    vals = Dict{Int, Tuple{Float64, Float64}}()
+    for x in lo:hi; vals[x] = terms(x); end
+    best() = maximum(max(v[1], v[2]) for v in values(vals))
+    edge(x) = max(vals[x][1], vals[x][2])
+    extended = false
+    for _ in 1:60                                    # grow upwards
+        edge(hi) < best() - PRUNE && break
+        w = max(hi - lo, 20)
+        for x in (hi + 1):(hi + w); vals[x] = terms(x); end
+        hi += w; extended = true
     end
-    xe, le = _prune(xe, le); xs, ls = _prune(xs, ls)
-    CellTable(xe, le, xs, ls)
+    for _ in 1:60                                    # grow downwards (x ≥ 0)
+        (lo == 0 || edge(lo) < best() - PRUNE) && break
+        w = min(max(hi - lo, 20), lo)
+        for x in (lo - w):(lo - 1); vals[x] = terms(x); end
+        lo -= w; extended = true
+    end
+    extended && Threads.atomic_add!(CELL_EXTENDED, 1)
+    xe = Float64[]; le = Float64[]; xs = Float64[]; ls = Float64[]; ie = Int[]; is = Int[]
+    for x in lo:hi
+        a, b = vals[x]
+        a > -Inf && (push!(xe, log1p(x)); push!(le, a); push!(ie, x))
+        b > -Inf && (push!(xs, log1p(x)); push!(ls, b); push!(is, x))
+    end
+    xe, le, ie = _prune(xe, le, ie); xs, ls, is = _prune(xs, ls, is)
+    CellTable(xe, le, xs, ls, ie, is)
 end
 
 "log P(y, enumerate | F) and log P(y, estimate | F) from a CellTable; base = α − γ log(1 + F)."
@@ -215,3 +286,76 @@ function respondent_loglik_brute(y, G, c0, cells, rp)
     end
     acc
 end
+
+# ---- forward filtering, backward sampling of one respondent's regimes and true counts --------
+
+"""
+    ffbs!(rng, Rrow, Xrow, Mrow, Srow, y, G, c0, cells, rp) -> log p(y | statics)
+
+An exact joint draw of the regimes r_j (true = enumerated) and true counts x_j of one
+respondent, given its statics and the globals, from p(r, x | y, ·). Fills the row vectors
+(in answer order): `Rrow`, `Xrow`, and the fatigue state before each item, `Mrow` (number of
+earlier modelled estimates) and `Srow` (sum of earlier enumerated answers). Returns the
+marginal log-likelihood (the same number as `respondent_loglik`).
+"""
+function ffbs!(rng::AbstractRNG, Rrow, Xrow, Mrow, Srow, y::AbstractVector{<:Integer}, G, c0, cells, rp)
+    K = length(y); S = sum(y)
+    α, κ, γ = rp[1], rp[2], rp[3]
+    tabs = [cell_table(y[j], cells[j], rp) for j in 1:K]
+    Ws = Vector{Matrix{Float64}}(undef, K + 1)
+    W = zeros(K + 1, S + 1); W[1, 1] = 1.0; Ws[1] = W
+    logscale = 0.0; Sj = 0
+    for j in 1:K
+        Wn = zeros(K + 1, S + 1)
+        for m in 0:(j - 1), s in 0:Sj
+            w = W[m + 1, s + 1]
+            w == 0 && continue
+            le, ls = log_cell_pair(tabs[j], α - γ * log1p(c0 * (m + G[j]) + s), κ)
+            Wn[m + 1, s + y[j] + 1] += w * exp(le)
+            Wn[m + 2, s + 1] += w * exp(ls)
+        end
+        Sj += y[j]
+        mx = maximum(Wn)
+        mx == 0 && error("ffbs!: zero likelihood for item $j (y = $(y[j]))")
+        W = Wn ./ mx; logscale += log(mx); Ws[j + 1] = W
+    end
+    ll = logscale + log(sum(W))
+    # backward: sample the final state, then predecessors
+    idx = _sample_index(rng, vec(W))
+    m = (idx - 1) % (K + 1); s = (idx - 1) ÷ (K + 1)
+    for j in K:-1:1
+        Wp = Ws[j]
+        we = -Inf; ws = -Inf
+        if s >= y[j] && Wp[m + 1, s - y[j] + 1] > 0
+            F = c0 * (m + G[j]) + (s - y[j])
+            we = log(Wp[m + 1, s - y[j] + 1]) + log_cell_pair(tabs[j], α - γ * log1p(F), κ)[1]
+        end
+        if m >= 1 && Wp[m, s + 1] > 0
+            F = c0 * (m - 1 + G[j]) + s
+            ws = log(Wp[m, s + 1]) + log_cell_pair(tabs[j], α - γ * log1p(F), κ)[2]
+        end
+        enum = rand(rng) < exp(we - _lse(we, ws))
+        if enum
+            s -= y[j]
+        else
+            m -= 1
+        end
+        F = c0 * (m + G[j]) + s
+        base = α - γ * log1p(F)
+        tab = tabs[j]
+        lw = enum ? tab.le .+ _loglogistic.(base .- κ .* tab.xe) : tab.ls .+ _loglogistic_neg.(base .- κ .* tab.xs)
+        Xrow[j] = (enum ? tab.ie : tab.is)[_sample_index(rng, exp.(lw .- maximum(lw)))]
+        Rrow[j] = enum; Mrow[j] = m; Srow[j] = s
+    end
+    ll
+end
+
+function _sample_index(rng, w)
+    u = rand(rng) * sum(w); c = 0.0
+    @inbounds for i in eachindex(w)
+        c += w[i]
+        c >= u && w[i] > 0 && return i
+    end
+    findlast(>(0), w)
+end
+

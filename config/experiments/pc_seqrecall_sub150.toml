@@ -1,0 +1,56 @@
+# Third positive control (G2): the sequential enumerate-or-estimate model (response ladder,
+# top) at a 150-respondent ESPHS subdesign. Its likelihood is exact up to standard continuous
+# latents (fatigue-state forward recursion, baselines/seqrecall_exact.jl), so the two-block
+# Gibbs sampler of baselines/seqrecall_gibbs.jl (FFBS + NUTS) is the exact posterior. Run
+# scripts/12_hmc.jl (default method seqrecall_exact) on the same test set. A fit takes about
+# 1 h on 4 threads (FFBS-bound), so the HMC array should give one or two fits per task.
+name = "pc_seqrecall_sub150"
+
+[model]
+type = "SeqRecallNSUM"
+hidden_shift = "none"
+
+[design]
+type = "esphs_subdesign"
+n = 150
+seed = 20261204
+
+[prior]
+type = "esphs_sim_prior"
+
+[network]
+nested = true          # nested DeepSet: the model has cluster × item effects
+weighted = false       # simulators ignore design weights; see src/estimators.jl
+width = 128
+depth = 2
+h1 = 64
+h2 = 64
+summary_dim = 64
+
+[nbe]
+seed = 1000            # member m uses seed + m (initialisation) and seed + 1000m (simulation)
+K = 50000              # data sets per epoch, simulated just in time
+K_val = 2000
+epochs = 100           # cosine-annealed learning rate over this many epochs
+batchsize = 64
+stopping_epochs = 10
+learning_rate = 5e-4
+
+[npe]
+enabled = true
+seed = 2000
+dstar = 10
+num_coupling_layers = 6
+K = 50000
+K_val = 2000
+epochs = 60
+batchsize = 64
+stopping_epochs = 10
+learning_rate = 5e-4
+
+[assess]
+seed = 777             # test set: fixed across members, machines and methods
+N_test = 1000
+npe_draws = 1000
+members = 5
+N_hmc = 200            # first N_hmc test sets also fitted by HMC

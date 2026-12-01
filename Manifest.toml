@@ -2,7 +2,7 @@
 
 julia_version = "1.12.2"
 manifest_format = "2.0"
-project_hash = "7444a5b0da606c0d839f107a078f7edd9b25deea"
+project_hash = "acdffb83117be4f3e6bf96276fd6d515e2d3e448"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -2075,7 +2075,7 @@ version = "0.1.4"
     cuDNN = "02a925ec-e4fe-4b08-9a7e-0d78e3d38ccd"
 
 [[deps.NeuralNSUM]]
-deps = ["BSON", "CSV", "CUDA", "CairoMakie", "DataFrames", "Dates", "Distributions", "Flux", "LinearAlgebra", "MCMCChains", "MLUtils", "NeuralEstimators", "Printf", "Random", "ReverseDiff", "Statistics", "TOML", "Turing"]
+deps = ["AdvancedHMC", "BSON", "CSV", "CUDA", "CairoMakie", "ChainRulesCore", "DataFrames", "Dates", "Distributions", "Flux", "LinearAlgebra", "MCMCChains", "MLUtils", "NeuralEstimators", "Printf", "Random", "ReverseDiff", "Statistics", "TOML", "Turing"]
 path = "."
 uuid = "c5d2a64d-8739-4084-b2db-b4072d3d75b7"
 version = "0.2.0"

@@ -187,12 +187,14 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
     Y = Matrix{Int}(undef, n, K)
     X = keep_latent ? Matrix{Int}(undef, n, K) : Matrix{Int}(undef, 0, 0)
     E = keep_latent ? falses(n, K) : falses(0, 0)       # true where the item was enumerated
+    A = keep_latent ? zeros(n) : zeros(0); Bv = keep_latent ? zeros(n) : zeros(0)   # α_i, β_i
     d = draw_degrees(rng, μd, σd, n; integer = false)
     q = isnothing(qdist) ? fill(η.mq, n) : rand(rng, qdist, n)
     for i in 1:n
         c = cid[i]
         α = η.α0 + η.sα * randn(rng)
         β = η.β0 + η.sβ * randn(rng)
+        keep_latent && (A[i] = α; Bv[i] = β)
         lq = log(q[i]) - log1p(-q[i])
         F = 0.0
         for (j, k) in enumerate(order)
@@ -214,7 +216,7 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
             Y[i, k] = y
         end
     end
-    Y, (; d, q, x = X, enumerated = E, τ)
+    Y, (; d, q, x = X, enumerated = E, τ, α = A, β = Bv)
 end
 
 _draw_shift(rng, d::UnivariateDistribution, design) = fill(rand(rng, d), K_hidden(design))

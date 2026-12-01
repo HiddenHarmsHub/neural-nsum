@@ -4,6 +4,8 @@
 # 1. Gradient check: every baseline's compiled ReverseDiff gradient against ForwardDiff, at two
 #    points (the second catches a compiled tape replaying stale values, which is what
 #    ReverseDiff's own @grad_from_chainrules does with the SBM mixture primitive).
+#    Plus the exact SeqRecall sampler: its visibility/parameter mapping against the simulator, and
+#    the compiled complete-data gradient after the latent regimes and counts are redrawn in place.
 # 2. A short fit of each baseline (standard Poisson, Poisson SBM, cluster RE, concave + heaping,
 #    Zheng et al. 2006, Laga et al. 2023).
 using NeuralNSUM, Random, DataFrames, Statistics
@@ -52,11 +54,35 @@ for (method, m) in cases
     println("  $method: relative error ", round.(errs; sigdigits = 2), all(errs .< 1e-8) ? "  ok" : "  FAIL")
 end
 
+import ForwardDiff
+let m = SeqRecallNSUM(), d20 = esphs_subdesign(20; rng = Xoshiro(20261204))
+    sp = SRSpec(d20, prior, m)
+    θ = sample_theta(prior, Xoshiro(1)); η = sample_nuisance(m, d20, Xoshiro(2))
+    Y, lat = simulate_full(m, θ, η, d20, Xoshiro(3))
+    gtrue = vcat(θ[1], θ[2], θ[3:end] ./ log(10), [getfield(η, s) for s in SR_NUISANCE])
+    u = zeros(sr_dim(sp)); for j in eachindex(gtrue); u[j] = _untr(sp.gdists[j], gtrue[j]); end
+    u[sp.off.v] .= vec(η.v); u[sp.off.ev] .= η.e
+    q = sr_params(sp, u)
+    p = vcat(d20.p_known, exp.(θ[3:end]))
+    e1 = maximum(abs.(q[3] .- log.(p) .- log.(lat.τ)))
+    println("  seqrecall_exact: visibility vs simulator max error ", round(e1; sigdigits = 2), e1 < 1e-10 ? "  ok" : "  FAIL")
+    st = SRState(Y, sp); sr_ffbs_sweep!(Xoshiro(4), st, sp, u)
+    consts = sr_consts(st, sp)
+    L(w) = (r = sr_params(sp, w); r[1] + sr_complete_loglik(r[2], r[3], r[4], r[5], r[6], r[7], r[8], consts...))
+    tape = ReverseDiff.compile(ReverseDiff.GradientTape(L, u))
+    sr_ffbs_sweep!(Xoshiro(5), st, sp, u .+ 0.05 .* randn(Xoshiro(6), length(u)))       # new latents, in place
+    w = u .+ 0.1 .* randn(Xoshiro(7), length(u))
+    g1 = ReverseDiff.gradient!(similar(w), tape, w); g2 = ForwardDiff.gradient(L, w)
+    e2 = maximum(abs.(g1 .- g2)) / maximum(abs.(g2))
+    println("  seqrecall_exact: compiled gradient after redrawing latents, relative error ", round(e2; sigdigits = 2), e2 < 1e-8 ? "  ok" : "  FAIL")
+end
+
 println("\nShort fits (2 chains × (200 + 200)):")
-for (method, m) in cases
+for (method, m) in vcat(cases, [("seqrecall_exact", SeqRecallNSUM())])
     θ = sample_theta(prior, Xoshiro(3))
     data = simulate_data(m, θ, design; rng = Xoshiro(4))
-    draws, chain, secs = fit_baseline(method, data, prior, m; n_warmup = 200, n_samples = 200, n_chains = 2, rng = Xoshiro(5))
+    kw = method == "seqrecall_exact" ? (; n_explore = 2, explore_warmup = 50, explore_samples = 20) : (;)
+    draws, chain, secs = fit_baseline(method, data, prior, m; n_warmup = 200, n_samples = 200, n_chains = 2, rng = Xoshiro(5), kw...)
     ok, rmax, emin = hmc_diagnostics_ok(chain, K_hidden(design); ess = 50.0)
     Q = draws_to_quantiles([draws], [0.025, 0.5, 0.975])
     println("  $method: $(round(secs; digits = 1)) s, R̂max $(round(rmax; digits = 3)), ESSmin $(round(emin)), ",

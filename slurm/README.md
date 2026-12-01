@@ -56,6 +56,7 @@ comparison; others → `competitors.csv`).
 |---|---|---|
 | `standard_poisson` | `StandardNSUM(count = :poisson)` | gold standard for `pc_standard_sub500`; naive baseline elsewhere |
 | `sbm_poisson` | `SBMNSUM(count = :poisson)` | gold standard for `pc_sbm_sub500` (blocks summed out, with a mode search) |
+| `seqrecall_exact` | `SeqRecallNSUM` | gold standard for `pc_seqrecall_sub150` (two-block Gibbs: exact FFBS of regimes and true counts + NUTS, with a mode search) |
 | `cluster_re` | — | competitor for the clustered models (cluster random-effects NSUM) |
 | `concave_heap` | — | competitor for the SeqRecall models (concave curve, heaping as interval censoring) |
 | `zheng_od` | — | published competitor for every model: Zheng, Salganik & Gelman (2006) overdispersed NSUM |
@@ -63,6 +64,7 @@ comparison; others → `competitors.csv`).
 
 ```bash
 GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh pc_sbm_sub500 --hmc                   # second positive control
+GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh pc_seqrecall_sub150 --hmc             # third positive control (see the note below)
 GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh clustered_esphs --baseline cluster_re --baseline standard_poisson --baseline zheng_od
 GPU_OPTS="..." CPU_OPTS="..." slurm/submit.sh seqrecall_esphs --baseline concave_heap --baseline zheng_od
 ```
@@ -77,12 +79,19 @@ Measured cost per fit (4 chains × (1000 + 1000) on 4 threads, 500-respondent su
 | `concave_heap` | about 20 min | |
 | `zheng_od` | about 7 min | |
 | `laga_corr` | about 90 min | n × K latents; a few divergences (15 of 4000 draws) are typical |
+| `seqrecall_exact` | about 1 h at n = 150 | FFBS-bound (0.2–1.5 s per sweep, up to 6 s for extreme high-degree draws); includes 8 exploration chains |
 
 A fit that misses R̂ < 1.01 or ESS > 400 is refitted once with 2000 warm-up iterations
 (about 1.5× the cost). Fits at the ESPHS design (n = 2405) cost roughly 5× more. The default
 array (40 tasks, 5 fits each, 12 h) is enough for everything except `laga_corr` at ESPHS
 (about 7–8 h per fit); give it one fit per task:
 `sbatch --array=1-200 --time=24:00:00 slurm/hmc.sbatch clustered_esphs laga_corr`.
+
+`seqrecall_exact` on `pc_seqrecall_sub150`: give each fit its own task, since a retry doubles
+the cost: `sbatch --array=1-200 --time=24:00:00 slurm/hmc.sbatch pc_seqrecall_sub150`, or use
+`submit.sh … --hmc` after editing the array line. Its correctness is checked by
+`scripts/14_geweke_seqrecall.jl` (a Geweke joint-distribution test against the simulator), and
+its calibration by the HMC coverage that `11_assess.jl` reports on the 200 fits.
 
 To fit the baselines to the real ESPHS data for the Rwanda forest plot:
 `sbatch -A <account> -p <cpu-partition> -c 4 --time=24:00:00 --wrap "julia --project=. -t 4 scripts/22_baselines_esphs.jl"`
@@ -113,7 +122,8 @@ Both default to the five ladder configs and skip any that are not trained yet.
 1. `pc_standard_sub500 --hmc`: the positive control. If the NBE cannot match
    HMC's calibration on a well-specified, tractable model, nothing downstream
    is meaningful.
-2. `pc_sbm_sub500 --hmc`: the second positive control, with nuisance structure.
+2. `pc_sbm_sub500 --hmc` and `pc_seqrecall_sub150 --hmc`: the second and third positive
+   controls, with nuisance structure (community and response ladders).
 3. `standard_esphs`, `sbm_esphs`, `clustered_esphs`, `seqrecall_esphs`,
    `seqrecall_vis_esphs`: the ladders at the ESPHS design, with their competitors
    (section 3).

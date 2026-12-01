@@ -6,8 +6,9 @@ using Turing, MCMCChains, Random, DataFrames, Statistics, LinearAlgebra
 using Turing: DynamicPPL
 using ReverseDiff
 import ChainRulesCore
+import AdvancedHMC
 using NeuralNSUM: NSUMPrior, PrevalencePrior, ARDData, ARDDesign, known_block, hidden_block,
-                  K_known, K_hidden, cluster_index
+                  K_known, K_hidden, cluster_index, answer_order, reference_prevalence
 
 "Natural-log prevalences from the sampled x, given each prior's scale."
 _logp(x, scales) = [s === :p ? log(x[k]) : s === :log10p ? x[k] * log(10) : x[k] for (k, s) in enumerate(scales)]
@@ -74,6 +75,9 @@ end
 # @grad_from_chainrules, the forward pass recomputes from the current input values every time,
 # so the primitive is correct on compiled tapes (theirs replay the recording-time pullback).
 # Inputs may be TrackedArrays or arrays of TrackedReals (e.g. from hcat or indexing).
+# The constants are held through a Ref: ReverseDiff's `capture` copies every untracked array
+# input of an instruction, which would freeze arrays that the caller updates in place between
+# gradient calls (the SeqRecall Gibbs sampler does). A Ref is not copied.
 
 abstract type RDPrimitive end
 
@@ -90,13 +94,13 @@ function rd_call(f::RDPrimitive, tracked::Tuple, consts::Tuple)
     tp = ReverseDiff.tape(tracked...)
     v = prim_forward(f, map(_rdval, tracked), consts)
     out = ReverseDiff.track(v, tp)
-    ReverseDiff.record!(tp, ReverseDiff.SpecialInstruction, f, (tracked..., consts...), out, Ref{Any}(length(tracked)))
+    ReverseDiff.record!(tp, ReverseDiff.SpecialInstruction, f, (tracked..., Ref(consts)), out, Ref{Any}(length(tracked)))
     out
 end
 
 function ReverseDiff.special_forward_exec!(ins::ReverseDiff.SpecialInstruction{<:RDPrimitive})
     nt = ins.cache[]
-    tracked = ins.input[1:nt]; consts = ins.input[(nt + 1):end]
+    tracked = ins.input[1:nt]; consts = ins.input[nt + 1][]
     foreach(_rdpull!, tracked)
     ReverseDiff.value!(ins.output, prim_forward(ins.func, map(_rdval, tracked), consts))
     nothing
@@ -104,7 +108,7 @@ end
 
 function ReverseDiff.special_reverse_exec!(ins::ReverseDiff.SpecialInstruction{<:RDPrimitive})
     nt = ins.cache[]
-    tracked = ins.input[1:nt]; consts = ins.input[(nt + 1):end]
+    tracked = ins.input[1:nt]; consts = ins.input[nt + 1][]
     Δ = ReverseDiff.deriv(ins.output)
     gs = prim_grads(ins.func, map(_rdval, tracked), consts)
     foreach((t, g) -> _rdinc!(t, Δ .* g), tracked, gs)
