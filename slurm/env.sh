@@ -1,7 +1,11 @@
 #!/bin/bash
 # Shared environment for every job script. Source it from the repository root.
 # Edit the "site" block once for your cluster.
-set -euo pipefail
+#
+# Job scripts get strict mode (set -euo pipefail). An interactive shell (e.g. an srun --pty
+# session) does not: set -u would make bash's own tab completion fatal, and set -e would
+# close the shell on any failing command.
+[[ $- == *i* ]] || set -euo pipefail
 
 # ---- site ---------------------------------------------------------------------
 module purge; module load bluebear
@@ -21,7 +25,7 @@ export THREADS="${SLURM_CPUS_PER_TASK:-4}"
 
 # jobs must be submitted from the repository root
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
-[[ -f Project.toml && -d src && -d scripts ]] || { echo "submit from the neural-nsum repository root" >&2; exit 1; }
+[[ -f Project.toml && -d src && -d scripts ]] || { echo "run from the neural-nsum repository root" >&2; return 1 2>/dev/null || exit 1; }
 mkdir -p logs
 
 jv="$($JULIA --startup-file=no -e 'print(VERSION)')"
