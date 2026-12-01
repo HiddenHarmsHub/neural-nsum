@@ -12,8 +12,9 @@
 #   - OOD: ESPHS's position in the learned summary space of each member, as a percentile of
 #     prior-predictive data sets (ood_reference/ood_percentile); flagged if > 0.99. Also the
 #     expert summaries whose prior-predictive two-sided p-value is < 0.01.
-# Benchmarks: basic NSUM (R, weighted, top-coded at 30: results/rwanda/basic_nsum_estimates.csv)
-# and the Julia Killworth estimate (weighted, no top-coding).
+# Benchmarks: basic NSUM (R, weighted, top-coded at 30: results/rwanda/basic_nsum_estimates.csv),
+# the Julia Killworth estimate (weighted, no top-coding), and the likelihood baselines fitted by
+# scripts/22_baselines_esphs.jl (results/rwanda/baselines.csv), if present.
 #
 # Outputs: results/rwanda/{neural_estimates,ood,ood_expert}.csv, forest.png, summary.md.
 
@@ -116,6 +117,14 @@ if isfile(bf)
                       median = r.point, q025 = r.ci_lo, q975 = r.ci_hi, q25 = NaN, q75 = NaN))
     end
 end
+blf = joinpath(OUT, "baselines.csv")              # likelihood baselines from scripts/22_baselines_esphs.jl
+if isfile(blf)
+    bl = CSV.read(blf, DataFrame)
+    for r in eachrow(bl[bl.scale .== "size", :])
+        push!(bench, (label = "HMC $(r.method)$(r.converged ? "" : " (not converged)")", population = replace(r.parameter, "log_" => ""),
+                      median = r.median, q025 = r.q025, q975 = r.q975, q25 = r.q25, q75 = r.q75))
+    end
+end
 d̂ = killworth_degrees(data)
 pk = killworth_prevalence(Matrix(hidden_block(data)), d̂; weights = data.design.weights)
 for (k, h) in enumerate(hidden)
@@ -131,7 +140,7 @@ set_theme!(Theme(fontsize = 12, textcolor = INK,
                          rightspinevisible = false, xticklabelcolor = INK2, yticklabelcolor = INK2,
                          spinewidth = 0.8, titlealign = :left, titlesize = 13)))
 fig = Figure(size = (1500, 160 + 60 * (2 * length(done) + 2) ))
-Label(fig[0, 1:4], "ESPHS hidden-population sizes by simulator (NBE ensemble: median, 50% and 95% credible intervals; NPE in orange where trained). Gray: basic NSUM benchmarks.",
+Label(fig[0, 1:4], "ESPHS hidden-population sizes by simulator (NBE ensemble: median, 50% and 95% credible intervals; NPE in orange where trained). Gray: likelihood baselines and basic NSUM.",
       halign = :left, color = INK2, fontsize = 12)
 for (j, h) in enumerate(hidden)
     ax = Axis(fig[1, j], title = h, xscale = log10, xlabel = "size (log scale)", yreversed = true,
@@ -156,7 +165,8 @@ for (j, h) in enumerate(hidden)
         y += 1
         push!(labs, lab)
         r = s[1, :]
-        isfinite(r.q025) && lines!(ax, [r.q025, r.q975], [y, y], color = GRAY, linewidth = 2)
+        isfinite(r.q025) && lines!(ax, [r.q025, r.q975], [y, y], color = (GRAY, 0.6), linewidth = 2)
+        isfinite(r.q25) && lines!(ax, [r.q25, r.q75], [y, y], color = GRAY, linewidth = 6)
         scatter!(ax, [r.median], [y], color = GRAY, marker = :diamond, markersize = 11)
     end
     ax.yticks = (1:y, labs)

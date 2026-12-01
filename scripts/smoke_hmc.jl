@@ -1,7 +1,7 @@
 # Smoke test of the HMC baseline on one small, well-specified data set.
 #   julia --project=. -t 4 scripts/smoke_hmc.jl
 using NeuralNSUM, Random, DataFrames
-include(joinpath(@__DIR__, "..", "baselines", "hmc_standard.jl"))
+include(joinpath(@__DIR__, "..", "baselines", "baselines.jl"))
 
 rng = Xoshiro(20261130)
 prior = default_sim_prior()

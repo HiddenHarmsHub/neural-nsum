@@ -142,6 +142,32 @@ if isdir(hdir)
     end
 end
 
+# ---- tractable competitors (output/baselines/<config>/<method>/) -----------------------------
+# Each competitor is scored on its own fitted subset: its coverage, and the NBE's on the same
+# data sets. A competitor that is not the true model is expected to miss coverage; that is
+# the comparison that motivates the neural estimators.
+comp = DataFrame()
+bdir = normpath(joinpath(@__DIR__, "..", "output", "baselines", ex.name))
+if isdir(bdir)
+    for method in sort(filter(x -> isdir(joinpath(bdir, x)), readdir(bdir)))
+        res = Dict{Int, Any}()
+        for f in filter(endswith(".bson"), readdir(joinpath(bdir, method)))
+            merge!(res, BSON.load(joinpath(bdir, method, f))[:results])
+        end
+        J = sort(collect(keys(res)))
+        isempty(J) && continue
+        conv = [res[j].converged for j in J]
+        Qb = draws_to_quantiles([Float64.(res[j].draws) for j in J], probs)
+        for (lab, Qx) in ((method, Qb), ("NBE (same data sets)", Q[:, :, J]))
+            c = coverage_summary(Θ[:, J], Qx, probs; names, prior_q)
+            c.estimator .= lab; c.method .= method; c.converged_share .= mean(conv)
+            c.median_seconds .= median(res[j].seconds for j in J)
+            global comp = vcat(comp, c; cols = :union)
+        end
+        println("Competitor $method: $(length(J)) fits, $(sum(conv)) converged, median $(round(median(res[j].seconds for j in J); digits = 1)) s per fit")
+    end
+end
+
 # ---- G2 verdicts ----------------------------------------------------------------------
 function g2(cov)
     isempty(cov) && return (pass = missing, worst = NaN, under = String[], over = String[])
@@ -166,6 +192,7 @@ write_results(joinpath(OUT, "members.csv"), members; seed = a["seed"], config = 
 isempty(sbc) || write_results(joinpath(OUT, "sbc.csv"), sbc; seed = a["seed"], config = cfg)
 isnothing(tarp_res) || write_results(joinpath(OUT, "tarp.csv"), DataFrame(alpha = tarp_res.αs, ecp = tarp_res.ecp); seed = a["seed"], config = cfg)
 isempty(hmc_cmp) || write_results(joinpath(OUT, "hmc_comparison.csv"), hmc_cmp; seed = a["seed"], config = cfg)
+isempty(comp) || write_results(joinpath(OUT, "competitors.csv"), comp; seed = a["seed"], config = cfg)
 
 # ---- figure ---------------------------------------------------------------------------
 const BLUE, ORANGE, GRAY, INK, INK2 = colorant"#257de0", colorant"#f47230", colorant"#9c9c9c", colorant"#191919", colorant"#666666"
@@ -245,6 +272,17 @@ open(joinpath(OUT, "summary.md"), "w") do io
         end
         println(io)
     end
-    println(io, "Files: coverage.csv, binned_coverage.csv (by log10 λ_k), members.csv, sbc.csv, tarp.csv, hmc_comparison.csv, calibration.png.")
+    if !isempty(comp)
+        println(io, "## Tractable competitors (each on its own fitted data sets)\n")
+        println(io, "| method | parameter | competitor 90% | NBE 90% (same data) | competitor 90% width | NBE 90% width | converged | median s/fit |")
+        println(io, "|---|---|---|---|---|---|---|---|")
+        for m in unique(comp.method), p in names
+            g(lab) = comp[(comp.method .== m) .& (comp.estimator .== lab) .& (comp.parameter .== p) .& isapprox.(comp.level, 0.9), :][1, :]
+            cm, nb = g(m), g("NBE (same data sets)")
+            println(io, "| $m | $p | $(f3(cm.coverage)) | $(f3(nb.coverage)) | $(f3(cm.mean_width)) | $(f3(nb.mean_width)) | $(f3(cm.converged_share)) | $(round(cm.median_seconds; digits = 1)) |")
+        end
+        println(io)
+    end
+    println(io, "Files: coverage.csv, binned_coverage.csv (by log10 λ_k), members.csv, scores.csv, sbc.csv, tarp.csv, hmc_comparison.csv, competitors.csv, calibration.png.")
 end
 println(read(joinpath(OUT, "summary.md"), String))

@@ -20,11 +20,17 @@
 
 """
     SBMNSUM(; B = 5, λ_dist = Uniform(0, 0.9), π_conc = 2.0,
-              ω_conc = 0.5, known_structure = true, ω_known_conc = 2.0)
+              ω_conc = 0.5, known_structure = true, ω_known_conc = 2.0, count = :binomial)
 
 Each respondent belongs to a latent block b_i ~ Cat(π). Population k has
 block-conditional prevalence φ_bk = p_k ω_bk / π_b, where ω_·k ~ Dir(ω_conc).
 Counts are y_ik ~ Binomial(d_i, λ φ_{b_i k} + (1 − λ) p_k).
+
+`count = :poisson` gives y_ik ~ Poisson(d_i (λ φ_{b_i k} + (1 − λ) p_k)) with
+continuous d_i, and φ_bk = p_k ω_bk/π_b **uncapped**. A Poisson rate needs no
+cap, and the marginal is still exactly p_k. This is the version the SBM HMC
+gold standard fits exactly (`baselines/hmc_sbm.jl`): the block marginal is a
+finite mixture.
 
 `known_structure = true` gives the known populations block structure as well,
 through ω_·k ~ Dir(ω_known_conc). The legacy simulator assumed the known
@@ -39,8 +45,9 @@ Base.@kwdef struct SBMNSUM <: ARDModel
     ω_conc::Float64 = 0.5
     known_structure::Bool = true
     ω_known_conc::Float64 = 2.0
+    count::Symbol = :binomial
 end
-model_name(::SBMNSUM) = "sbm"
+model_name(m::SBMNSUM) = m.count === :poisson ? "sbm_poisson" : "sbm"
 
 function sample_nuisance(m::SBMNSUM, design::ARDDesign, rng::AbstractRNG)
     π = rand(rng, Dirichlet(fill(m.π_conc, m.B)))
@@ -87,14 +94,16 @@ function simulate_full(m::SBMNSUM, θ::AbstractVector, η::NamedTuple,
                        design::ARDDesign, rng::AbstractRNG)
     μ, σ, ph = split_theta(θ)
     p = vcat(design.p_known, ph)
-    φ = block_prevalences(p, η.π, η.ω)
+    pois = m.count === :poisson
+    m.count in (:binomial, :poisson) || error("count must be :binomial or :poisson")
+    φ = pois ? (p' .* η.ω ./ η.π) : block_prevalences(p, η.π, η.ω)
     p̃ = η.λ .* φ .+ (1 - η.λ) .* p'                 # B × K
     n = design.n
     b = rand(rng, Categorical(η.π), n)
-    d = draw_degrees(rng, μ, σ, n; integer = true)
+    d = draw_degrees(rng, μ, σ, n; integer = !pois)
     Y = Matrix{Int}(undef, n, length(p))
     for k in eachindex(p), i in 1:n
-        Y[i, k] = _rbinom(rng, d[i], p̃[b[i], k])
+        Y[i, k] = pois ? _rpois(rng, d[i] * p̃[b[i], k]) : _rbinom(rng, d[i], p̃[b[i], k])
     end
     Y, (; d, b, p̃)
 end

@@ -46,3 +46,4 @@ seed = 777             # test set: fixed across members, machines and methods
 N_test = 1000
 npe_draws = 1000
 members = 5
+N_hmc = 200            # first N_hmc test sets fitted by the likelihood baselines (scripts/12_hmc.jl <config> <task> <ntasks> <method>)

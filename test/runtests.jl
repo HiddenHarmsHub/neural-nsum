@@ -71,7 +71,8 @@ end
     for m in (StandardNSUM(), StandardNSUM(count = :poisson),
               SBMNSUM(λ_dist = Uniform(0.85, 0.9)),
               SBMNSUM(λ_dist = Uniform(0.85, 0.9), known_structure = false),
-              LatentSpaceNSUM(), LatentSpaceNSUM(known_structure = true))
+              LatentSpaceNSUM(), LatentSpaceNSUM(known_structure = true),
+              SBMNSUM(λ_dist = Uniform(0.85, 0.9), count = :poisson))
         r = marginal_ratio(m, θ, d; R = 300)
         @test all(abs.(r ./ p .- 1) .< 0.06)
     end
@@ -202,6 +203,12 @@ end
     ms, vs = avg(r -> first(simulate_full(msbm, θ, ηs, d, Xoshiro(50 + r))))
     @test mc ≈ ms rtol = 0.1
     @test vc ≈ vs rtol = 0.15
+    # the Poisson SBM with λ = 0 is standard Poisson NSUM
+    mc, vc = repmoments(SBMNSUM(λ_dist = Dirac(0.0), count = :poisson), θ, d; seed = 900)
+    ms, vs = repmoments(StandardNSUM(count = :poisson), θ, d; seed = 1000)
+    @test mc ≈ ms rtol = 0.1
+    @test vc ≈ vs rtol = 0.15
+    @test model_name(SBMNSUM(count = :poisson)) == "sbm_poisson" && model_name(SBMNSUM()) == "sbm"
     # … and with no community structure it is standard Binomial NSUM
     mc, vc = repmoments(ClusteredNSUM(; community = :none, off...), θ, d; seed = 300)
     ms, vs = repmoments(StandardNSUM(), θ, d; seed = 400)
