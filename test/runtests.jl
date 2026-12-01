@@ -448,6 +448,50 @@ end
     stop!(bad)
 end
 
+# The exact SeqRecall likelihood (baselines/seqrecall_exact.jl; no Turing needed).
+module SRExact
+    using Distributions: SpecialFunctions
+    using .SpecialFunctions: loggamma
+    include(joinpath(@__DIR__, "..", "baselines", "seqrecall_exact.jl"))
+end
+
+@testset "SeqRecall exact likelihood: recursion and simulator agree" begin
+    n = 200_000
+    pk = [0.02, 0.1, 0.4]
+    # instrument gaps (unmodelled items 3, 5, 6) exercise the fatigue offset
+    des = ARDDesign(n, pk, ["a", "b", "c"], ["h"], ones(Int, n), ones(Int, n), ones(n), [1, 2, 4, 7], 1e7, collect(1:7))
+    order, gaps = answer_order(des); G = cumsum(gaps)
+    @test G == [0, 0, 1, 3]
+    m = SeqRecallNSUM()
+    v = [0.5 -0.4 0.2 1.0]
+    # no between-respondent heterogeneity, so every respondent has the same statics
+    η = (; mq = 0.7, κq = Inf, α0 = 1.0, sα = 0.0, κ = 0.8, γ = 0.3, c0 = 2.0, β0 = -0.3, sβ = 0.0, ζ = 0.8,
+           sε = 0.4, h5 = 0.6, h10 = 0.7, sI = 0.3, v = v, ψ = 0.0, sτ = 0.0, h = zeros(1), e = zeros(4))
+    θ = [log(20.0), 1e-12, log(0.05)]
+    Y, _ = simulate_full(m, θ, η, des, Xoshiro(1))
+    p = vcat(pk, 0.05); lq = log(0.7 / 0.3)
+    cells = [(20.0 * p[k], lq + η.sI * v[1, k], η.β0 + η.sI * v[1, k]) for k in order]
+    rp = (η.α0, η.κ, η.γ, η.ζ, η.sε, η.h5, η.h10, m.t5, m.t10)
+    # the (m, s) recursion equals the sum over all 2^K regime paths
+    @test maximum(abs(SRExact.respondent_loglik(Y[i, order], G, η.c0, cells, rp) -
+                      SRExact.respondent_loglik_brute(Y[i, order], G, η.c0, cells, rp)) for i in 1:50) < 1e-10
+    # heaping: the closed form sums to 1 over y
+    @test sum(SRExact.heap_prob(y, log(12.0), 0.5; h5 = 0.6, h10 = 0.7, t5 = 5.0, t10 = 10.0) for y in 0:400) ≈ 1 atol = 1e-10
+    # exact pattern probabilities match the simulator's frequencies
+    cnt = Dict{Vector{Int}, Int}()
+    for i in 1:n
+        y = Y[i, order]; cnt[y] = get(cnt, y, 0) + 1
+    end
+    X2 = 0.0; df = 0
+    for (y, c) in cnt
+        e = n * exp(SRExact.respondent_loglik(y, G, η.c0, cells, rp))
+        e < 50 && continue
+        X2 += (c - e)^2 / e; df += 1
+    end
+    @test df > 100
+    @test ccdf(Chisq(df - 1), X2) > 0.001
+end
+
 if RUN_TRAIN
     @testset "tiny training run reduces the quantile loss" begin
         d = toy_design(n = 100, cluster_size = 10)
