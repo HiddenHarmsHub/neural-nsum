@@ -1,6 +1,6 @@
-# Tiny end-to-end smoke test (CPU, minutes): exercises training, saving, loading,
+# Tiny end-to-end test (CPU, minutes): exercises training, saving, loading,
 # assessment and HMC. Not a result.
-name = "smoke"
+name = "test"
 
 [model]
 type = "ClusteredNSUM"

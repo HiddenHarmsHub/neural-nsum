@@ -1,5 +1,5 @@
-# Smoke test of the HMC baselines on small data sets.
-#   julia --project=. -t 4 scripts/smoke_hmc.jl
+# Quick test of the HMC baselines on small data sets.
+#   julia --project=. -t 4 scripts/test_hmc.jl
 #
 # 1. Gradient check: every baseline's compiled ReverseDiff gradient against ForwardDiff, at two
 #    points (the second catches a compiled tape replaying stale values, which is what

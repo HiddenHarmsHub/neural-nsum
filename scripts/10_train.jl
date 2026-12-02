@@ -3,7 +3,7 @@
 # summary network).
 #
 #   julia --project=. -t 16 scripts/10_train.jl <config> <member>
-#   e.g.  julia --project=. -t 8 scripts/10_train.jl smoke 1
+#   e.g.  julia --project=. -t 8 scripts/10_train.jl test 1
 #
 # On the HPC: slurm/train.sbatch runs one member per array task on one A100.
 # The GPU is used automatically when CUDA is functional (USE_GPU=0 forces CPU).

@@ -146,6 +146,6 @@ Both default to the five ladder configs and skip any that are not trained yet.
    `seqrecall_vis_esphs`: the ladders at the ESPHS design, with their competitors
    (section 3).
 
-Run `smoke` locally first (`julia --project=. -t 8 scripts/10_train.jl smoke 1`) after
+Run `test` locally first (`julia --project=. -t 8 scripts/10_train.jl test 1`) after
 any code change; it takes a few minutes on CPU. After changing a baseline, run
-`julia --project=. -t 4 scripts/smoke_hmc.jl` (gradient checks plus short fits, about 5 min).
+`julia --project=. -t 4 scripts/test_hmc.jl` (gradient checks plus short fits, about 5 min).
