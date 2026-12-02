@@ -96,13 +96,18 @@ function ReverseDiff.special_reverse_exec!(ins::ReverseDiff.SpecialInstruction{t
 end
 
 @model function sbm_poisson_nsum(Y, r, p_known, n, B, μ_prior, σ_prior, p_priors, p_scales,
-                                 π_conc, ω_conc, ω_known_conc, known_structure, λ_dist)
+                                 π_conc, ω_conc, ω_known_conc, known_structure, λ_dist, centred = true)
     Kk, Kh = length(p_known), length(p_priors)
     μ_d ~ μ_prior
     σ_d ~ σ_prior
     x ~ arraydist(p_priors)
     logp_h = _logp(x, p_scales)
-    log_d ~ filldist(Normal(μ_d, σ_d), n)                        # centred; see hmc_standard.jl
+    if centred                                                   # see hmc_standard.jl
+        log_d ~ filldist(Normal(μ_d, σ_d), n)
+    else
+        z ~ filldist(Normal(), n)
+        log_d = μ_d .+ σ_d .* z
+    end
     π ~ Dirichlet(B, π_conc)
     ωh ~ filldist(Dirichlet(B, ω_conc), Kh)                       # B × Kh
     if known_structure
@@ -119,6 +124,9 @@ end
 end
 
 # ---- starting points: EM for the block mixture --------------------------------------------
+
+"Initial value of the log-degree block: `log_d` (centred) or `z = (log_d − μ)/σ` (non-centred)."
+_degree_init(centred::Bool, logd, μ, σ) = centred ? (log_d = logd,) : (z = (logd .- μ) ./ σ,)
 
 _inside(dist, v; ε = 1e-3) = clamp(v, minimum(dist) + ε * (1 + abs(minimum(dist))), maximum(dist) - ε * (1 + abs(maximum(dist))))
 
@@ -137,7 +145,7 @@ range, ω_bk = π_b (P_bk/p_k − 1 + λ)/λ, log d from d̂), clipped inside th
 Returned best EM log-likelihood first.
 """
 function sbm_em_inits(Y::AbstractMatrix, p_known, Kh::Int, model, prior::NSUMPrior;
-                      restarts::Int = 50, iters::Int = 300, rng = Random.default_rng())
+                      restarts::Int = 50, iters::Int = 300, rng = Random.default_rng(), centred::Bool = true)
     n, K = size(Y); Kk = K - Kh; B = model.B
     d = max.(vec(sum(view(Y, :, 1:Kk); dims = 2)) ./ sum(p_known), 1.0)
     pp, ps = _p_priors(prior)
@@ -167,7 +175,8 @@ function sbm_em_inits(Y::AbstractMatrix, p_known, Kh::Int, model, prior::NSUMPri
         μ = _inside(prior.μ_d, mean(logd)); σ = _inside(prior.σ_d, std(logd))
         x = [_inside(pp[k], _onto_scale(log(p[Kk + k]), ps[k])) for k in 1:Kh]
         πc = max.(π, 1e-3); πc ./= sum(πc)
-        init = (μ_d = μ, σ_d = σ, x = x, log_d = logd, π = πc, ωh = ω[:, (Kk + 1):K], λ = λ)
+        init = merge((μ_d = μ, σ_d = σ, x = x), _degree_init(centred, logd, μ, σ),
+                     (π = πc, ωh = ω[:, (Kk + 1):K], λ = λ))
         model.known_structure && (init = merge(init, (ωk = ω[:, 1:Kk],)))
         push!(out, (ll, init))
     end
@@ -199,16 +208,16 @@ then within-mode diagnostics. `seconds` includes both stages.
 function fit_hmc_sbm(data::ARDData, prior::NSUMPrior, model; n_warmup::Int = 1000, n_samples::Int = 1000,
                      n_chains::Int = 4, target_accept::Float64 = 0.8, rng = Random.default_rng(),
                      n_explore::Int = 8, explore_warmup::Int = 300, explore_samples::Int = 100,
-                     em_restarts::Int = 50)
+                     em_restarts::Int = 50, centred::Bool = true)
     model.count === :poisson || error("the SBM gold standard is exact only for SBMNSUM(count = :poisson)")
     Y = Float64.(data.Y)
     r = vec(sum(Y; dims = 2))
     n = size(Y, 1); Kk = K_known(data.design); Kh = K_hidden(data.design); B = model.B
     pp, ps = _p_priors(prior)
     tm = sbm_poisson_nsum(Y, r, data.design.p_known, n, B, prior.μ_d, prior.σ_d, pp, ps,
-                          model.π_conc, model.ω_conc, model.ω_known_conc, model.known_structure, model.λ_dist)
+                          model.π_conc, model.ω_conc, model.ω_known_conc, model.known_structure, model.λ_dist, centred)
     # stage 1: explore from the best EM solutions
-    t0 = @elapsed inits = sbm_em_inits(Y, data.design.p_known, Kh, model, prior; restarts = em_restarts, rng)
+    t0 = @elapsed inits = sbm_em_inits(Y, data.design.p_known, Kh, model, prior; restarts = em_restarts, rng, centred)
     starts = [DynamicPPL.InitFromParams(inits[mod1(c, length(inits))]) for c in 1:n_explore]
     ex, t1 = run_nuts(tm; n_warmup = explore_warmup, n_samples = explore_samples, n_chains = n_explore,
                       target_accept, rng, compile = true, initial_params = starts)
@@ -218,8 +227,9 @@ function fit_hmc_sbm(data::ARDData, prior::NSUMPrior, model; n_warmup::Int = 100
     v(name) = ex[ibest, Symbol(name), cbest]
     vecof(nm, len) = [v("$nm[$i]") for i in 1:len]
     matof(nm, b, k) = [v("$nm[$i, $j]") for i in 1:b, j in 1:k]
-    init = (μ_d = v("μ_d"), σ_d = v("σ_d"), x = vecof("x", Kh), log_d = vecof("log_d", n), π = vecof("π", B),
-            ωh = matof("ωh", B, Kh), λ = v("λ"))
+    deg = centred ? (log_d = vecof("log_d", n),) : (z = vecof("z", n),)
+    init = merge((μ_d = v("μ_d"), σ_d = v("σ_d"), x = vecof("x", Kh)), deg,
+                 (π = vecof("π", B), ωh = matof("ωh", B, Kh), λ = v("λ")))
     model.known_structure && (init = merge(init, (ωk = matof("ωk", B, Kk),)))
     # stage 2: production chains from the dominant mode
     chain, t2 = run_nuts(tm; n_warmup, n_samples, n_chains, target_accept, rng, compile = true,

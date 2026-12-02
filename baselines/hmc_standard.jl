@@ -24,17 +24,24 @@
 # Reverse-mode AD (ReverseDiff with a compiled tape) keeps the cost flat in the
 # n respondent latents; Turing's ForwardDiff default scales with n and was far
 # too slow at n = 500.
-@model function poisson_independent_nsum(r, c_known, c_hidden, p_known, n, μ_prior, σ_prior, p_priors, p_scales)
+@model function poisson_independent_nsum(r, c_known, c_hidden, p_known, n, μ_prior, σ_prior, p_priors, p_scales,
+                                          centred = true)
     μ_d ~ μ_prior
     σ_d ~ σ_prior
     x ~ arraydist(p_priors)                 # on each prior's own scale
     logp = _logp(x, p_scales)
-    # Centred log-degrees. Each log d_i is pinned down by its own row total r_i (about 20 known
-    # items), and in that regime the non-centred form (log d = μ_d + σ_d z) couples all n z_i to
-    # (μ_d, σ_d): 31% of the pc_standard_sub500 fits missed R̂ < 1.01 / ESS > 400, rising with σ_d
-    # (results/hmc_convergence/). Centred, the same fits converge with 15–30× the ESS, and the
-    # posterior is unchanged. The same finding as for cluster_re (tractable.jl).
-    log_d ~ filldist(Normal(μ_d, σ_d), n)
+    # Log-degrees, centred by default. When each log d_i is pinned down by its own row total r_i
+    # (about 20 known items) and σ_d is not small, the non-centred form couples all n z_i to
+    # (μ_d, σ_d): 31% of the pc_standard_sub500 fits missed R̂ < 1.01 / ESS > 400, rising with σ_d.
+    # Centred, 96% converge; the rest have small σ_d or weak data, where the centred form has a
+    # funnel and the non-centred one mixes well (results/hmc_convergence/). So scripts/12_hmc.jl
+    # refits a failed centred fit non-centred. Both forms are the same posterior.
+    if centred
+        log_d ~ filldist(Normal(μ_d, σ_d), n)
+    else
+        z ~ filldist(Normal(), n)
+        log_d = μ_d .+ σ_d .* z
+    end
     P = sum(p_known) + sum(exp.(logp))
     Turing.@addlogprob! sum(r .* log_d) + sum(c_hidden .* logp) - P * sum(exp.(log_d)) +
                         sum(c_known .* log.(p_known))
@@ -42,7 +49,7 @@
 end
 
 """
-    fit_hmc_standard(data, prior; n_warmup = 1000, n_samples = 1000, n_chains = 4,
+    fit_hmc_standard(data, prior; n_warmup = 1000, n_samples = 1000, n_chains = 4, centred = true,
                      target_accept = 0.8, rng)
 
 Returns `(draws, chain, seconds)`. `draws` is a d × (n_samples·n_chains)
@@ -50,14 +57,14 @@ matrix of θ = [μ_d, σ_d, log p_1, …].
 """
 function fit_hmc_standard(data::ARDData, prior::NSUMPrior; n_warmup::Int = 1000,
                           n_samples::Int = 1000, n_chains::Int = 4,
-                          target_accept::Float64 = 0.8, rng = Random.default_rng())
+                          target_accept::Float64 = 0.8, rng = Random.default_rng(), centred::Bool = true)
     Y = data.Y
     Kk = length(data.design.p_known)
     r = Float64.(vec(sum(Y; dims = 2)))
     c = Float64.(vec(sum(Y; dims = 1)))
     model = poisson_independent_nsum(r, c[1:Kk], c[(Kk + 1):end], data.design.p_known, size(Y, 1),
                                      prior.μ_d, prior.σ_d,
-                                     [pp.dist for pp in prior.p], [pp.scale for pp in prior.p])
+                                     [pp.dist for pp in prior.p], [pp.scale for pp in prior.p], centred)
     chain, t = run_nuts(model; n_warmup, n_samples, n_chains, target_accept, rng, compile = true)
     draws = theta_draws(chain, prior)
     draws, chain, t

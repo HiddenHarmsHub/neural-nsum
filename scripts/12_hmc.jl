@@ -10,12 +10,17 @@
 # Task k (1-based) fits data sets k, k + ntasks, … ≤ N_hmc. Each fit is 4 chains ×
 # (1000 warmup + 1000 draws) at target_accept 0.8. If R̂ ≥ 1.01 or bulk ESS ≤ 400 on θ,
 # it is refitted once with 2000 warmup and target_accept 0.95, and the result is flagged.
+# For standard_poisson and sbm_poisson the refit also switches the log-degrees from centred to
+# non-centred: the two forms fail in opposite regimes (centred when σ_d is small or the data
+# are weak, non-centred when σ_d is large; results/hmc_convergence/), and define the same
+# posterior. If both attempts fail, the one with the lower R̂ is kept.
 # Tasks resume from their own output file.
 #
 # Output: the gold-standard method → output/hmc/<config>/task_<k>.bson (read by 11_assess.jl
 # as "HMC"); other methods → output/baselines/<config>/<method>/task_<k>.bson (read as
 # competitors). Each file is a Dict mapping j to (draws = d × 4000 Float32 on the θ scale,
-# rhat, ess, seconds, converged, attempts).
+# rhat, ess, seconds, converged, attempts, param), where param is "centred"/"noncentred"
+# (the log-degree form of the kept fit) or "" for methods without that choice.
 
 using NeuralNSUM, Random, Statistics, BSON, Printf
 include(joinpath(@__DIR__, "..", "baselines", "baselines.jl"))
@@ -39,22 +44,32 @@ mkpath(outdir)
 outfile = joinpath(outdir, "task_$TASK.bson")
 results = isfile(outfile) ? BSON.load(outfile)[:results] : Dict{Int, Any}()   # resume
 Kh = K_hidden(ex.design)
+# attempts: (warmup, target_accept, centred log-degrees; nothing = the method has no such choice)
+const PLAN = method in ("standard_poisson", "sbm_poisson") ? ((1000, 0.8, true), (2000, 0.95, false)) :
+                                                            ((1000, 0.8, nothing), (2000, 0.95, nothing))
 println("$method for $(ex.name): task $TASK/$NTASKS, $(length(idx)) data sets, threads = $(Threads.nthreads())")
 
 for j in idx
     haskey(results, j) && continue
     data = ARDData(Ys[j], ex.design)
-    attempts = 0; draws = nothing; ok = false; rmax = NaN; emin = NaN; secs = 0.0
-    for (warm, ta) in ((1000, 0.8), (2000, 0.95))
+    attempts = 0; secs = 0.0; best = nothing
+    for (warm, ta, cen) in PLAN
         attempts += 1
-        draws, chain, s = fit_baseline(method, data, ex.prior, ex.model; n_warmup = warm, n_samples = 1000,
-                                       n_chains = 4, target_accept = ta, rng = Xoshiro(a["seed"] + 100j + attempts))
+        kw = cen === nothing ? (;) : (; centred = cen)
+        d, chain, s = fit_baseline(method, data, ex.prior, ex.model; n_warmup = warm, n_samples = 1000,
+                                   n_chains = 4, target_accept = ta, rng = Xoshiro(a["seed"] + 100j + attempts), kw...)
         secs += s
-        ok, rmax, emin = hmc_diagnostics_ok(chain, Kh)
-        ok && break
+        ok_, r_, e_ = hmc_diagnostics_ok(chain, Kh)
+        if best === nothing || ok_ || r_ < best.rmax          # keep the better attempt
+            best = (draws = d, ok = ok_, rmax = r_, emin = e_,
+                    param = cen === nothing ? "" : cen ? "centred" : "noncentred")
+        end
+        ok_ && break
     end
-    results[j] = (draws = Float32.(draws), rhat = rmax, ess = emin, seconds = secs, converged = ok, attempts)
+    ok, rmax, emin = best.ok, best.rmax, best.emin
+    results[j] = (draws = Float32.(best.draws), rhat = rmax, ess = emin, seconds = secs, converged = ok, attempts,
+                  param = best.param)
     BSON.bson(outfile, Dict(:results => results))            # save after every data set
-    @printf "  data set %4d: %s  R̂max %.3f  ESSmin %5.0f  %6.1f s  (%d attempt%s)\n" j (ok ? "ok  " : "FAIL") rmax emin secs attempts (attempts > 1 ? "s" : "")
+    @printf "  data set %4d: %s  R̂max %.3f  ESSmin %5.0f  %6.1f s  (%d attempt%s)  %s\n" j (ok ? "ok  " : "FAIL") rmax emin secs attempts (attempts > 1 ? "s" : "") best.param
 end
 println("Done: $(count(r -> r.converged, values(results)))/$(length(results)) converged → $outfile")

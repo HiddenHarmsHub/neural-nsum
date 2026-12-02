@@ -39,4 +39,12 @@ echo "HMC task $SLURM_ARRAY_TASK_ID of $NTASKS"
 # --gcthreads=1: no parallel GC marking. Two pc_standard_sub500 tasks segfaulted inside Julia
 # 1.12's parallel GC mark loop (gc_mark_loop_parallel) while sampling with ReverseDiff tapes on
 # 4 threads (2026-12-02); the draws are deterministic, so this changes nothing but stability.
-$JULIA --project=. --startup-file=no --gcthreads=1 -t "$THREADS" scripts/12_hmc.jl "$CONFIG" "$SLURM_ARRAY_TASK_ID" "$NTASKS" $METHOD
+# Julia occasionally dies of heap corruption during threaded NUTS with ReverseDiff tapes (4 of
+# about 120 tasks on 2026-12-02, also with --gcthreads=1). Fits are saved after every data set
+# and are deterministic, so rerun up to 3 times; each rerun resumes from the output file.
+for attempt in 1 2 3; do
+    $JULIA --project=. --startup-file=no --gcthreads=1 -t "$THREADS" scripts/12_hmc.jl "$CONFIG" "$SLURM_ARRAY_TASK_ID" "$NTASKS" $METHOD && exit 0
+    status=$?
+    echo "Julia exited with status $status (run $attempt of 3)" >&2
+done
+exit $status

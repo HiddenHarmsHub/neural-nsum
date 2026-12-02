@@ -53,6 +53,7 @@ for j in sort(collect(keys(fits)))
     obs = vec(sum(Ys[j][:, (Kk + 1):end]; dims = 1))
     worst = argmax(rh)
     push!(rows, (; dataset = j, converged = r.converged, attempts = r.attempts, seconds = r.seconds,
+                 param = hasproperty(r, :param) ? r.param : "",
                  rhat_max = maximum(rh), ess_min = minimum(es), worst_param = pnames[worst],
                  mu_d = θ[1], sigma_d = θ[2], min_lambda = minimum(λ), min_obs_hidden = minimum(obs),
                  n_below_detection = count(<(5), λ),
@@ -67,6 +68,13 @@ write_results(joinpath(root, "results", "hmc_convergence", "$tag.csv"), df;
 
 pct(x) = @sprintf("%5.1f%%", 100 * mean(x))
 println("$tag: $(nrow(df)) fits, $(count(df.converged)) converged ($(pct(df.converged)))")
+if any(!isempty, df.param)
+    println("\nLog-degree form of the kept fit:")
+    for p in unique(df.param)
+        m = df.param .== p
+        @printf "  %-10s %3d fits, converged %s\n" p count(m) pct(df.converged[m])
+    end
+end
 println("\nWhich parameter has the worst R̂ (failed fits):")
 fl = df[.!df.converged, :]
 for p in pnames
