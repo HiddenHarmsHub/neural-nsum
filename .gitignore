@@ -7,3 +7,4 @@ data/DHS/
 # HPC: machine-specific CUDA preference and job logs
 LocalPreferences.toml
 logs/
+transfer_bluebear.sh
