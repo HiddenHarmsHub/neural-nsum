@@ -92,8 +92,13 @@ end
 # ---- one cell: log P(y, regime | F) with x summed out ---------------------------------------
 
 _logpois(x, λ) = x * log(λ) - λ - loggamma(x + 1.0)
-_logbinom(y, x, lq) = loggamma(x + 1.0) - loggamma(y + 1.0) - loggamma(x - y + 1.0) -
-                      x * log1p(exp(-abs(lq))) - (lq < 0 ? y * (-lq) : (x - y) * lq)
+# log P(Binomial(x, q) = y), lq = logit q. At q = 0 or 1 (lq = ∓Inf) the limits are taken
+# explicitly: the generic form would give 0 · Inf = NaN.
+function _logbinom(y, x, lq)
+    isinf(lq) && return (lq > 0 ? (y == x ? 0.0 : -Inf) : (y == 0 ? 0.0 : -Inf))
+    loggamma(x + 1.0) - loggamma(y + 1.0) - loggamma(x - y + 1.0) -
+        x * log1p(exp(-abs(lq))) - (lq < 0 ? y * (-lq) : (x - y) * lq)
+end
 _loglogistic(t) = -log1p(exp(-t))                 # log σ(t)
 _loglogistic_neg(t) = -log1p(exp(t))              # log(1 − σ(t))
 
@@ -166,6 +171,13 @@ function _prune(lx, lp, ix)
 end
 
 const CELL_EXTENDED = Threads.Atomic{Int}(0)      # how often a table had to grow beyond x_range
+# Absolute ceiling on the x range. Without it, a y far above the Poisson bulk (a large heaped
+# estimate with small ζ or s_ε, reachable from the prior tails in the Geweke test) made the
+# range double until memory ran out. A table stopped at the ceiling is counted, and the gap
+# (edge term − largest term, in nats) is kept: a gap ≤ −PRUNE means nothing was lost.
+const CELL_XMAX = 1_000_000
+const CELL_CAPPED = Threads.Atomic{Int}(0)
+const CELL_CAP_GAP = Threads.Atomic{Float64}(-Inf) # worst (largest) gap among capped tables
 
 # log Poisson × observation probability of x, for each regime (−Inf where impossible)
 function _cell_terms(x, y, λ, lqk, bk, ζ, sε, h5, h10, t5, t10)
@@ -194,28 +206,46 @@ function cell_table(y::Integer, cp, rp)
     α, κ, γ, ζ, sε, h5, h10, t5, t10 = rp
     r = x_range(λ, y)
     lo, hi = first(r), last(r)
+    xmax = max(CELL_XMAX, hi)                        # the initial range is never cut
     terms(x) = _cell_terms(x, y, λ, lqk, bk, ζ, sε, h5, h10, t5, t10)
-    vals = Dict{Int, Tuple{Float64, Float64}}()
-    for x in lo:hi; vals[x] = terms(x); end
-    best() = maximum(max(v[1], v[2]) for v in values(vals))
-    edge(x) = max(vals[x][1], vals[x][2])
-    extended = false
-    for _ in 1:60                                    # grow upwards
-        edge(hi) < best() - PRUNE && break
-        w = max(hi - lo, 20)
-        for x in (hi + 1):(hi + w); vals[x] = terms(x); end
+    # terms for x = lo:hi, stored contiguously (A: enumeration, B: estimation)
+    A = Float64[]; B = Float64[]; best = -Inf
+    for x in lo:hi
+        a, b = terms(x); push!(A, a); push!(B, b); best = max(best, a, b)
+    end
+    edge(i) = max(A[i], B[i])
+    extended = false; capped = false
+    for _ in 1:60                                    # grow upwards, up to xmax
+        edge(length(A)) >= best - PRUNE || break        # also stops on NaN
+        if hi >= xmax
+            capped = true; break
+        end
+        w = min(max(hi - lo, 20), xmax - hi)
+        for x in (hi + 1):(hi + w)
+            a, b = terms(x); push!(A, a); push!(B, b); best = max(best, a, b)
+        end
         hi += w; extended = true
     end
     for _ in 1:60                                    # grow downwards (x ≥ 0)
-        (lo == 0 || edge(lo) < best() - PRUNE) && break
+        (lo == 0 || !(edge(1) >= best - PRUNE)) && break
         w = min(max(hi - lo, 20), lo)
-        for x in (lo - w):(lo - 1); vals[x] = terms(x); end
+        nA = Vector{Float64}(undef, w); nB = Vector{Float64}(undef, w)
+        for (i, x) in enumerate((lo - w):(lo - 1))
+            nA[i], nB[i] = terms(x); best = max(best, nA[i], nB[i])
+        end
+        prepend!(A, nA); prepend!(B, nB)
         lo -= w; extended = true
     end
     extended && Threads.atomic_add!(CELL_EXTENDED, 1)
+    if capped
+        gap = edge(length(A)) - best
+        Threads.atomic_add!(CELL_CAPPED, 1)
+        Threads.atomic_max!(CELL_CAP_GAP, gap)
+        @warn "cell_table: x range capped at $xmax" y λ ζ sε bk gap maxlog = 10
+    end
     xe = Float64[]; le = Float64[]; xs = Float64[]; ls = Float64[]; ie = Int[]; is = Int[]
-    for x in lo:hi
-        a, b = vals[x]
+    for (i, x) in enumerate(lo:hi)
+        a, b = A[i], B[i]
         a > -Inf && (push!(xe, log1p(x)); push!(le, a); push!(ie, x))
         b > -Inf && (push!(xs, log1p(x)); push!(ls, b); push!(is, x))
     end

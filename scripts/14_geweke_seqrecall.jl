@@ -44,7 +44,9 @@ function refresh!(rng, sp, u, model, design)
     θ, η = theta_eta(sp, u)
     Y, lat = simulate_full(model, θ, η, design, rng)
     u[sp.off.ld] .= log.(lat.d)
-    u[sp.off.lq] .= log.(lat.q ./ (1 .- lat.q))
+    # a Beta draw can be exactly 0 or 1 in Float64 (small κq); clamp logit q to ±36 (q within
+    # 1e-16 of the bound), which leaves Y's distribution unchanged to working precision
+    u[sp.off.lq] .= clamp.(log.(lat.q ./ (1 .- lat.q)), -36.0, 36.0)
     u[sp.off.e] .= (lat.α .- η.α0) ./ η.sα
     u[sp.off.f] .= (lat.β .- η.β0) ./ η.sβ
     Y
@@ -61,10 +63,22 @@ function geweke_chain(seed)
     Y = refresh!(rng, sp, u, model, design)
     S = SRSampler(rng, sp, Y, u)
     G = zeros(ITERS, ng)
+    smax = 0
     for it in 1:(BURN + ITERS)
         u, _ = sr_step!(rng, S, u; it, n_adapts = BURN)       # adaptation only during burn-in
-        sr_set_data!(S, refresh!(rng, sp, u, model, design))
+        Y = refresh!(rng, sp, u, model, design)
+        sr_set_data!(S, Y)
         it > BURN && (G[it - BURN, :] .= sr_params(sp, u)[9])
+        # progress trace: a new record answer sum, or every 250 iterations
+        s = maximum(sum(Y; dims = 2))
+        if s > smax || it % 250 == 0
+            smax = max(smax, s)
+            g = sr_params(sp, u)[9]
+            println(@sprintf("[chain %d it %5d] max Σy %6d (record %6d)  live %.2f GB  ", seed - SEED, it, s, smax,
+                             Base.gc_live_bytes() / 1e9),
+                    join((@sprintf("%s=%.3g", sp.gnames[j], g[j]) for j in 1:ng), " "))
+            flush(stdout)
+        end
     end
     G
 end
@@ -72,6 +86,8 @@ end
 t = @elapsed Gs = fetch.([Threads.@spawn geweke_chain(SEED + c) for c in 1:4])
 println(@sprintf("n = %d, %d chains × %d iterations in %.1f min; x ranges grown beyond the Poisson bulk %d times",
                  design.n, 4, ITERS, t / 60, CELL_EXTENDED[]))
+println(@sprintf("x ranges capped at %d: %d times (worst edge gap %.1f nats; ≤ −%.0f means no mass lost)",
+                 CELL_XMAX, CELL_CAPPED[], CELL_CAP_GAP[], PRUNE))
 
 function batch_mean_se(xs::Vector{Vector{Float64}}; nb = 40)
     ms = Float64[]

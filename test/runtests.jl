@@ -4,6 +4,14 @@ using NeuralEstimators: quantileloss
 
 const RUN_TRAIN = get(ENV, "NEURALNSUM_TEST_TRAIN", "1") == "1"
 
+# The exact SeqRecall likelihood (baselines/seqrecall_exact.jl; no Turing needed).
+module SRExact
+    using Random
+    using Distributions: SpecialFunctions
+    using .SpecialFunctions: loggamma
+    include(joinpath(@__DIR__, "..", "baselines", "seqrecall_exact.jl"))
+end
+
 "Pooled ratio Σ y_k / Σ d over `R` replicate data sets: a direct estimate of the marginal prevalence."
 function marginal_ratio(model, θ, design; R = 200, rng = Xoshiro(1))
     num = zeros(K_total(design)); den = 0.0
@@ -448,13 +456,6 @@ end
     stop!(bad)
 end
 
-# The exact SeqRecall likelihood (baselines/seqrecall_exact.jl; no Turing needed).
-module SRExact
-    using Random
-    using Distributions: SpecialFunctions
-    using .SpecialFunctions: loggamma
-    include(joinpath(@__DIR__, "..", "baselines", "seqrecall_exact.jl"))
-end
 
 @testset "SeqRecall exact likelihood: recursion and simulator agree" begin
     n = 200_000
