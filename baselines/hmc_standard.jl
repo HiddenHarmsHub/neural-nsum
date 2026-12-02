@@ -29,8 +29,12 @@
     σ_d ~ σ_prior
     x ~ arraydist(p_priors)                 # on each prior's own scale
     logp = _logp(x, p_scales)
-    z ~ filldist(Normal(), n)               # non-centred log-degree
-    log_d = μ_d .+ σ_d .* z
+    # Centred log-degrees. Each log d_i is pinned down by its own row total r_i (about 20 known
+    # items), and in that regime the non-centred form (log d = μ_d + σ_d z) couples all n z_i to
+    # (μ_d, σ_d): 31% of the pc_standard_sub500 fits missed R̂ < 1.01 / ESS > 400, rising with σ_d
+    # (results/hmc_convergence/). Centred, the same fits converge with 15–30× the ESS, and the
+    # posterior is unchanged. The same finding as for cluster_re (tractable.jl).
+    log_d ~ filldist(Normal(μ_d, σ_d), n)
     P = sum(p_known) + sum(exp.(logp))
     Turing.@addlogprob! sum(r .* log_d) + sum(c_hidden .* logp) - P * sum(exp.(log_d)) +
                         sum(c_known .* log.(p_known))

@@ -102,7 +102,7 @@ end
     σ_d ~ σ_prior
     x ~ arraydist(p_priors)
     logp_h = _logp(x, p_scales)
-    z ~ filldist(Normal(), n)
+    log_d ~ filldist(Normal(μ_d, σ_d), n)                        # centred; see hmc_standard.jl
     π ~ Dirichlet(B, π_conc)
     ωh ~ filldist(Dirichlet(B, ω_conc), Kh)                       # B × Kh
     if known_structure
@@ -114,7 +114,6 @@ end
     p = vcat(p_known, exp.(logp_h))
     ω = hcat(ωk, ωh)
     p̃ = λ .* (p' .* ω ./ π) .+ (1 - λ) .* p'                       # B × K
-    log_d = μ_d .+ σ_d .* z
     Turing.@addlogprob! sbm_mixture_loglik(log_d, p̃, log.(π), Y) + sum(r .* log_d)
     return logp_h
 end
@@ -134,7 +133,7 @@ Starting points for the SBM sampler. Degrees are fixed at d̂_i = Σ_known y_ik 
 the Poisson mixture with rates d̂_i P_bk is fitted by EM from `restarts` random soft
 assignments. Each fit is mapped onto the model's parameters (π from the block weights,
 p_k = Σ_b π_b P_bk, λ the smallest value that keeps every ω_bk ≥ 0 within the prior
-range, ω_bk = π_b (P_bk/p_k − 1 + λ)/λ, z from log d̂), clipped inside the prior support.
+range, ω_bk = π_b (P_bk/p_k − 1 + λ)/λ, log d from d̂), clipped inside the prior support.
 Returned best EM log-likelihood first.
 """
 function sbm_em_inits(Y::AbstractMatrix, p_known, Kh::Int, model, prior::NSUMPrior;
@@ -168,7 +167,7 @@ function sbm_em_inits(Y::AbstractMatrix, p_known, Kh::Int, model, prior::NSUMPri
         μ = _inside(prior.μ_d, mean(logd)); σ = _inside(prior.σ_d, std(logd))
         x = [_inside(pp[k], _onto_scale(log(p[Kk + k]), ps[k])) for k in 1:Kh]
         πc = max.(π, 1e-3); πc ./= sum(πc)
-        init = (μ_d = μ, σ_d = σ, x = x, z = (logd .- μ) ./ σ, π = πc, ωh = ω[:, (Kk + 1):K], λ = λ)
+        init = (μ_d = μ, σ_d = σ, x = x, log_d = logd, π = πc, ωh = ω[:, (Kk + 1):K], λ = λ)
         model.known_structure && (init = merge(init, (ωk = ω[:, 1:Kk],)))
         push!(out, (ll, init))
     end
@@ -219,7 +218,7 @@ function fit_hmc_sbm(data::ARDData, prior::NSUMPrior, model; n_warmup::Int = 100
     v(name) = ex[ibest, Symbol(name), cbest]
     vecof(nm, len) = [v("$nm[$i]") for i in 1:len]
     matof(nm, b, k) = [v("$nm[$i, $j]") for i in 1:b, j in 1:k]
-    init = (μ_d = v("μ_d"), σ_d = v("σ_d"), x = vecof("x", Kh), z = vecof("z", n), π = vecof("π", B),
+    init = (μ_d = v("μ_d"), σ_d = v("σ_d"), x = vecof("x", Kh), log_d = vecof("log_d", n), π = vecof("π", B),
             ωh = matof("ωh", B, Kh), λ = v("λ"))
     model.known_structure && (init = merge(init, (ωk = matof("ωk", B, Kk),)))
     # stage 2: production chains from the dominant mode
