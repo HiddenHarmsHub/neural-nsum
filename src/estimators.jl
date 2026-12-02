@@ -291,6 +291,23 @@ of `make_sampler`/`make_simulator` with `Xoshiro(seed)`.
 Call `stop!(pf)` when training ends; `train_*` do this for you. If the producer
 fails, the error is re-raised in the training loop.
 """
+# In a batch job stdout is a file, which Julia flushes only when its buffer fills or the process
+# exits, so a SLURM log would show no training progress until the end. The training loop calls
+# `pf.sampler` once per batch on the main task, so the flush lives there, at most once every
+# NEURALNSUM_FLUSH_SECONDS (default 60). A separate flusher task does not work (checked): `sleep`
+# needs the event loop, which does not run while the main thread trains, and a blocking sleep
+# either stalls every GC (Libc.systemsleep) or, on an interactive thread, can occupy the main
+# thread (Julia 1.12 puts it in the interactive pool) and deadlock training.
+const _LAST_FLUSH = Ref(0.0)
+function _flush_logs()
+    t = time()
+    every = parse(Float64, get(ENV, "NEURALNSUM_FLUSH_SECONDS", "60"))
+    t - _LAST_FLUSH[] >= every || return nothing
+    _LAST_FLUSH[] = t
+    flush(stdout); flush(stderr)
+    nothing
+end
+
 mutable struct Prefetcher
     ch::Channel{Any}
     task::Task
@@ -322,6 +339,7 @@ function Prefetcher(model::ARDModel, design::ARDDesign, prior::NSUMPrior;
     end
     pf = Prefetcher(ch, task, nothing, Int(batchsize), identity, identity)
     pf.sampler = function (K)
+        _flush_logs()
         K == pf.batchsize || return s_va(K)
         U, b = take!(pf.ch)
         pf.stash = (U, b)
@@ -386,7 +404,8 @@ function _train_jit(est, model, design, prior; seed, K, K_val, epochs, batchsize
         end
     else
         rng = Xoshiro(seed)
-        return NeuralEstimators.train(est, make_sampler(prior; rng), make_simulator(model, design, prior; rng);
+        s = make_sampler(prior; rng)
+        return NeuralEstimators.train(est, K -> (_flush_logs(); s(K)), make_simulator(model, design, prior; rng);
                                       K, K_val, epochs, batchsize, simulate_just_in_time = true, kwargs...)
     end
 end

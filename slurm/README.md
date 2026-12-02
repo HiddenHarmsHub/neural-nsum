@@ -106,8 +106,9 @@ the cost: `sbatch --array=1-200 --time=24:00:00 slurm/hmc.sbatch pc_seqrecall_su
 its calibration by the HMC coverage that `11_assess.jl` reports on the 200 fits.
 
 To rerun single HMC tasks (for example after a crash), keep the original task count, or the
-task fits the wrong data sets (NTASKS would default to the size of the new array):
-`NTASKS=40 sbatch --array=20 slurm/hmc.sbatch <config> [method]`. A task resumes from its output
+task fits the wrong data sets. Pass the count through `--export`, because BlueBEAR does not forward
+your shell's environment (a plain `NTASKS=40 sbatch …` is ignored, and the job now refuses to run):
+`sbatch --export=ALL,NTASKS=40 --array=20 slurm/hmc.sbatch <config> [method]`. A task resumes from its output
 file, so data sets it had already finished are skipped.
 
 To fit the baselines to the real ESPHS data for the Rwanda forest plot:
