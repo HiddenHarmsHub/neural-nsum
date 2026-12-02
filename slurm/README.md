@@ -105,6 +105,11 @@ the cost: `sbatch --array=1-200 --time=24:00:00 slurm/hmc.sbatch pc_seqrecall_su
 `scripts/14_geweke_seqrecall.jl` (a Geweke joint-distribution test against the simulator), and
 its calibration by the HMC coverage that `11_assess.jl` reports on the 200 fits.
 
+To rerun single HMC tasks (for example after a crash), keep the original task count, or the
+task fits the wrong data sets (NTASKS would default to the size of the new array):
+`NTASKS=40 sbatch --array=20 slurm/hmc.sbatch <config> [method]`. A task resumes from its output
+file, so data sets it had already finished are skipped.
+
 To fit the baselines to the real ESPHS data for the Rwanda forest plot:
 `sbatch -A <account> -p <cpu-partition> -c 4 --time=24:00:00 --wrap "julia --project=. -t 4 scripts/22_baselines_esphs.jl"`
 (after `source slurm/env.sh`; or run it on any 4-core machine).
