@@ -36,6 +36,16 @@ GPU_OPTS="-A <account> -p <gpu-partition>" CPU_OPTS="-A <account> -p <cpu-partit
 GPU_OPTS="..." slurm/submit.sh clustered_esphs      # other models: train, then assess
 ```
 
+Without a GPU, add `--cpu`: training and assessment then go to CPU nodes with `CPU_OPTS`
+(`train_cpu.sbatch`, `assess_cpu.sbatch`, `USE_GPU=0`):
+
+```bash
+CPU_OPTS="-A <account> -p <cpu-partition>" slurm/submit.sh pc_standard_sub500 --cpu --hmc
+```
+
+That is practical for the positive controls and the sweep (n ≤ 500: about 3–11 h per member).
+At the full ESPHS design (n = 2406) it is more than 2 days per member, so use the GPU there.
+
 Or step by step:
 
 | job | resources | what it does |
@@ -43,8 +53,10 @@ Or step by step:
 | `train.sbatch <config>` | array 1–5, 1 GPU + 18 CPUs each (the per-GPU limit), ≤ 24 h | one ensemble member per task: NBE, then NPE on the frozen summary |
 | `hmc.sbatch <config> [method]` | array 1–40, 4 CPUs each, ≤ 12 h | NUTS on the first `N_hmc` test sets (resumable); see section 3 |
 | `assess.sbatch <config>` | 1 GPU + 16 CPUs, ≤ 4 h | G2 diagnostics, plus the HMC comparison if HMC output exists |
+| `train_cpu.sbatch <config>` | array 1–5, 32 CPUs each, ≤ 72 h | as `train.sbatch`, without a GPU |
+| `assess_cpu.sbatch <config>` | 32 CPUs, ≤ 12 h | as `assess.sbatch`, without a GPU |
 
-Resubmit a single failed member with `sbatch --array=<m> slurm/train.sbatch <config>`.
+Resubmit a single failed member with `sbatch --array=<m> slurm/train.sbatch <config>` (or `train_cpu.sbatch`).
 
 ## 3. Likelihood baselines
 
