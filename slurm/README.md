@@ -94,7 +94,9 @@ Measured cost per fit (4 chains × (1000 + 1000) on 4 threads, 500-respondent su
 | `seqrecall_exact` | about 1 h at n = 150 | FFBS-bound (0.2–1.5 s per sweep, up to 6 s for extreme high-degree draws); includes 8 exploration chains |
 
 A fit that misses R̂ < 1.01 or ESS > 400 is refitted once with 2000 warm-up iterations
-(about 1.5× the cost). Fits at the ESPHS design (n = 2405) cost roughly 5× more. The default
+(about 1.5× the cost). For `standard_poisson` and `sbm_poisson` the refit also switches the
+log-degrees from centred to non-centred, and the SBM refit draws 2000 per chain (about 2.5× the
+cost); if both attempts fail, the one with the lower R̂ is kept (`scripts/12_hmc.jl`). Fits at the ESPHS design (n = 2405) cost roughly 5× more. The default
 array (40 tasks, 5 fits each, 12 h) is enough for everything except `laga_corr` at ESPHS
 (about 7–8 h per fit); give it one fit per task:
 `sbatch --array=1-200 --time=24:00:00 slurm/hmc.sbatch clustered_esphs laga_corr`.

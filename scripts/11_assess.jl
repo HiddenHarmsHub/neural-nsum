@@ -125,9 +125,13 @@ if isdir(hdir)
             end
         end
         hmc_cmp = vcat(rows...)
+        # assess.hmc_params = "hidden": compare the hidden prevalences only (the exact sampler
+        # cannot mix μ_d, σ_d under SeqRecallNSUM; see scripts/12_hmc.jl)
+        hmc_rows = get(a, "hmc_params", "theta") == "hidden" ? (3:d) : (1:d)       # θ = [μ_d, σ_d, log p…]
+        hmc_cmp = hmc_cmp[in.(hmc_cmp.parameter, Ref(names[hmc_rows])), :]
         # width ratios neural / HMC, per data set, summarised by the median
         for (lab, Qx) in neural
-            for lvl in (0.9, 0.95), r in 1:d
+            for lvl in (0.9, 0.95), r in hmc_rows
                 lo, hi = NeuralNSUM.interval_at(Qx, probs, lvl)
                 loh, hih = NeuralNSUM.interval_at(Qh, probs, lvl)
                 ratio = (hi[r, :] .- lo[r, :]) ./ (hih[r, :] .- loh[r, :])

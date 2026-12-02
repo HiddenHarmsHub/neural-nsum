@@ -14,13 +14,19 @@
 # non-centred: the two forms fail in opposite regimes (centred when σ_d is small or the data
 # are weak, non-centred when σ_d is large; results/hmc_convergence/), and define the same
 # posterior. If both attempts fail, the one with the lower R̂ is kept.
+# For seqrecall_exact, convergence is judged on the hidden prevalences only: μ_d (and σ_d) lie
+# on a degree–recall–κ ridge that the data do not resolve and the exact sampler cannot mix
+# (pc_seqrecall_sub150 test set 1: μ_d R̂ 1.72 after 4.6 h), while the prevalences mix well
+# and are nearly uncorrelated with it. The assessment then compares prevalences only
+# (assess.hmc_params = "hidden" in the config).
 # Tasks resume from their own output file.
 #
 # Output: the gold-standard method → output/hmc/<config>/task_<k>.bson (read by 11_assess.jl
 # as "HMC"); other methods → output/baselines/<config>/<method>/task_<k>.bson (read as
-# competitors). Each file is a Dict mapping j to (draws = d × 4000 Float32 on the θ scale,
+# competitors). Each file is a Dict mapping j to (draws = d × 4·n_samples Float32 on the θ scale,
 # rhat, ess, seconds, converged, attempts, param), where param is "centred"/"noncentred"
-# (the log-degree form of the kept fit) or "" for methods without that choice.
+# (the log-degree form of the kept fit) or "" for methods without that choice, and checked is
+# "theta" or "hidden" (the parameters the convergence check used).
 
 using NeuralNSUM, Random, Statistics, BSON, Printf
 include(joinpath(@__DIR__, "..", "baselines", "baselines.jl"))
@@ -44,22 +50,27 @@ mkpath(outdir)
 outfile = joinpath(outdir, "task_$TASK.bson")
 results = isfile(outfile) ? BSON.load(outfile)[:results] : Dict{Int, Any}()   # resume
 Kh = K_hidden(ex.design)
-# attempts: (warmup, target_accept, centred log-degrees; nothing = the method has no such choice)
-const PLAN = method in ("standard_poisson", "sbm_poisson") ? ((1000, 0.8, true), (2000, 0.95, false)) :
-                                                            ((1000, 0.8, nothing), (2000, 0.95, nothing))
+# attempts: (warmup, draws per chain, target_accept, centred log-degrees; nothing = the method has
+# no such choice). The SBM refit draws 2000 per chain: with the form switch, 84% of its fits
+# converged and almost all the rest missed only on ESS (median 314 against 400), which grows
+# with the number of draws. The standard refit converged 100% with 1000.
+const PLAN = method == "sbm_poisson"      ? ((1000, 1000, 0.8, true), (2000, 2000, 0.95, false)) :
+             method == "standard_poisson" ? ((1000, 1000, 0.8, true), (2000, 1000, 0.95, false)) :
+                                            ((1000, 1000, 0.8, nothing), (2000, 1000, 0.95, nothing))
+const HIDDEN_ONLY = method == "seqrecall_exact"
 println("$method for $(ex.name): task $TASK/$NTASKS, $(length(idx)) data sets, threads = $(Threads.nthreads())")
 
 for j in idx
     haskey(results, j) && continue
     data = ARDData(Ys[j], ex.design)
     attempts = 0; secs = 0.0; best = nothing
-    for (warm, ta, cen) in PLAN
+    for (warm, nsamp, ta, cen) in PLAN
         attempts += 1
         kw = cen === nothing ? (;) : (; centred = cen)
-        d, chain, s = fit_baseline(method, data, ex.prior, ex.model; n_warmup = warm, n_samples = 1000,
+        d, chain, s = fit_baseline(method, data, ex.prior, ex.model; n_warmup = warm, n_samples = nsamp,
                                    n_chains = 4, target_accept = ta, rng = Xoshiro(a["seed"] + 100j + attempts), kw...)
         secs += s
-        ok_, r_, e_ = hmc_diagnostics_ok(chain, Kh)
+        ok_, r_, e_ = hmc_diagnostics_ok(chain, Kh; hidden_only = HIDDEN_ONLY)
         if best === nothing || ok_ || r_ < best.rmax          # keep the better attempt
             best = (draws = d, ok = ok_, rmax = r_, emin = e_,
                     param = cen === nothing ? "" : cen ? "centred" : "noncentred")
@@ -68,7 +79,7 @@ for j in idx
     end
     ok, rmax, emin = best.ok, best.rmax, best.emin
     results[j] = (draws = Float32.(best.draws), rhat = rmax, ess = emin, seconds = secs, converged = ok, attempts,
-                  param = best.param)
+                  param = best.param, checked = HIDDEN_ONLY ? "hidden" : "theta")
     BSON.bson(outfile, Dict(:results => results))            # save after every data set
     @printf "  data set %4d: %s  R̂max %.3f  ESSmin %5.0f  %6.1f s  (%d attempt%s)  %s\n" j (ok ? "ok  " : "FAIL") rmax emin secs attempts (attempts > 1 ? "s" : "") best.param
 end

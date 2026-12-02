@@ -3,7 +3,10 @@
 #      filtering, backward sampling over the fatigue states (ffbs!, seqrecall_exact.jl).
 #   2. continuous | (regimes, true counts): one NUTS transition (AdvancedHMC) on the
 #      complete-data posterior, whose likelihood is the primitive below.
-# Both blocks are exact conditionals, so the chain targets the exact posterior.
+#   3. (optional, off by default) a degree–recall ridge move: Metropolis on the collapsed
+#      posterior p(continuous | y), x and the regimes summed out (see sr_ridge_move!).
+# Blocks 1–2 are exact conditionals and block 3 leaves p(continuous, x, r | y) invariant, so the
+# chain targets the exact posterior.
 
 # ---- complete-data log-likelihood given regimes and true counts ------------------------------
 
@@ -238,9 +241,11 @@ replaced in place (with `sr_set_data!`), which the Geweke test does.
 mutable struct SRSampler
     sp::SRSpec; st::SRState
     ham::Any; kern::Any; adaptor::Any
+    prop::SRState                 # the ridge move's proposal latents
+    ridge::Bool; ridge_logs::Float64; ridge_acc::Bool
 end
 
-function SRSampler(rng, sp::SRSpec, Y, u0::Vector{Float64}; target_accept::Float64 = 0.8)
+function SRSampler(rng, sp::SRSpec, Y, u0::Vector{Float64}; target_accept::Float64 = 0.8, ridge::Bool = false)
     st = SRState(Y, sp)
     sr_ffbs_sweep!(rng, st, sp, u0)
     consts = sr_consts(st, sp)
@@ -254,27 +259,113 @@ function SRSampler(rng, sp::SRSpec, Y, u0::Vector{Float64}; target_accept::Float
     integ = AdvancedHMC.Leapfrog(AdvancedHMC.find_good_stepsize(rng, ham, u0))
     kern = AdvancedHMC.HMCKernel(AdvancedHMC.Trajectory{AdvancedHMC.MultinomialTS}(integ, AdvancedHMC.GeneralisedNoUTurn()))
     adaptor = AdvancedHMC.StanHMCAdaptor(AdvancedHMC.MassMatrixAdaptor(metric), AdvancedHMC.StepSizeAdaptor(target_accept, integ))
-    SRSampler(sp, st, ham, kern, adaptor)
+    SRSampler(sp, st, ham, kern, adaptor, SRState(Y, sp), ridge, log(0.05), false)
 end
 
 function sr_set_data!(S::SRSampler, Y)
-    S.st.Y .= Y
-    for i in 1:S.sp.n
-        S.st.Yord[i] .= Y[i, S.sp.order]
+    for st in (S.st, S.prop)
+        st.Y .= Y
+        for i in 1:S.sp.n
+            st.Yord[i] .= Y[i, S.sp.order]
+        end
     end
     S
+end
+
+# ---- block 3: the degree–recall ridge move ----------------------------------------------------------
+#
+# Under SeqRecallNSUM an enumerated count is roughly Poisson(d p τ q): the known populations fix
+# the product of degree and recall far better than either. Given the true counts x, though, d is
+# pinned by x ~ Poisson(d p τ), so the Gibbs blocks can move along the d–q ridge only a little
+# per iteration: on pc_seqrecall_sub150 test set 1, μ_d reached R̂ 1.72 after 4.6 h while every
+# prevalence had R̂ ≈ 1.00. This move travels along the ridge with x summed out.
+#
+# Off by default. It is accepted ~31% of the time and lowers μ_d's R̂ (1.78 → 1.40 in a short
+# run) at 1.7× the cost, but the ridge also runs through κ (corr −0.89 with μ_d), β₀ and ζ, so
+# every global still mixed at ESS ≈ 10. The gold standard is therefore used for the hidden
+# prevalences only, which mix well without it (hmc_diagnostics_ok(…; hidden_only = true)).
+#
+# Proposal (δ ~ N(0, s²), so it is its own reverse with −δ): μ_d and every log d_i shift by +δ;
+# every logit q_i and logit(mq) by −δ (keeps d q about fixed for small q); α₀ by +κδ (the regime
+# switch depends on κ log(1 + x)); β₀ by −ζδ (an estimate is about x^ζ e^β). Accepted with the
+# exact marginal posterior (forward recursion) and the Jacobian of the maps on the transformed
+# globals. The proposal's FFBS sweep both evaluates that marginal and draws the latents at the
+# proposed state, so on acceptance they are exact draws given it; on rejection the current
+# latents (exact given the current state) stay.
+
+_logtrd(d::Uniform, u) = _logσ(u) + _logσ(-u) + log(d.b - d.a)   # log |d tr / du|
+_logtrd(::Normal, u) = 0.0
+_logtrd(::Beta, u) = _logσ(u) + _logσ(-u)
+_interior(d::Uniform, y) = d.a < y < d.b
+_interior(::Normal, y) = isfinite(y)
+_interior(::Beta, y) = 0 < y < 1
+
+"""
+Apply x ↦ f(x) to global j of `v` on its natural scale. Returns log |∂u′/∂u| (the transform
+Jacobians and log f′(x)), or `nothing` if f(x) leaves the prior's support.
+"""
+function _map_global!(v, sp::SRSpec, j::Int, f, logdf)
+    d = sp.gdists[j]
+    x = first(_trlp(d, v[j])); y = f(x)
+    _interior(d, y) || return nothing
+    u0 = v[j]; v[j] = _untr(d, y)
+    _logtrd(d, u0) - _logtrd(d, v[j]) + logdf(x)
+end
+
+"""
+    sr_ridge_move!(rng, S, u, lpost) -> (u, lpost, ll, accepted)
+
+One Metropolis step along the degree–recall ridge from `u`, whose exact log posterior is
+`lpost`. On acceptance the proposal's latents are copied into `S.st` in place: the compiled
+NUTS tape holds references to `S.st`'s arrays, so they must not be swapped.
+"""
+function sr_ridge_move!(rng, S::SRSampler, u::Vector{Float64}, lpost::Float64)
+    sp = S.sp; o = 2 + sp.Kh                       # globals: μ_d, σ_d, x…, then SR_NUISANCE
+    jmq, jα0, jκ, jβ0, jζ = o + 1, o + 3, o + 5, o + 8, o + 10
+    δ = exp(S.ridge_logs) * randn(rng)
+    κ = first(_trlp(sp.gdists[jκ], u[jκ])); ζ = first(_trlp(sp.gdists[jζ], u[jζ]))
+    v = copy(u)
+    logJ = 0.0
+    for (j, f, ldf) in ((1, x -> x + δ, x -> 0.0),
+                        (jα0, x -> x + κ * δ, x -> 0.0),
+                        (jβ0, x -> x - ζ * δ, x -> 0.0),
+                        (jmq, x -> _σ(log(x / (1 - x)) - δ),
+                              x -> (y = _σ(log(x / (1 - x)) - δ); log(y * (1 - y)) - log(x * (1 - x)))))
+        lj = _map_global!(v, sp, j, f, ldf)
+        lj === nothing && return u, lpost, NaN, false
+        logJ += lj
+    end
+    v[sp.off.ld] .+= δ
+    v[sp.off.lq] .-= δ
+    llv = sr_ffbs_sweep!(rng, S.prop, sp, v)
+    lpv = llv + sr_params(sp, v)[1]
+    if log(rand(rng)) < lpv - lpost + logJ
+        S.st.X .= S.prop.X; S.st.R .= S.prop.R; S.st.M .= S.prop.M; S.st.S .= S.prop.S
+        return v, lpv, llv, true
+    end
+    u, lpost, NaN, false
 end
 
 """
     sr_step!(rng, S, u; it = 0, n_adapts = 0) -> (u_new, stat, loglik, logpost)
 
-One Gibbs iteration: FFBS at u, then one NUTS transition. `loglik` = log p(y | u) and
-`logpost` = that + the log prior of u (both at the state before the transition). Adapts the
+One Gibbs iteration: FFBS at u, the ridge move (if `S.ridge`; its acceptance is in
+`S.ridge_acc`), then one NUTS transition. `loglik` = log p(y | u) and `logpost` = that + the log
+prior of u, both at the state the NUTS transition starts from. Adapts the
 step size and mass matrix while it ≤ n_adapts.
 """
 function sr_step!(rng, S::SRSampler, u::Vector{Float64}; it::Int = 0, n_adapts::Int = 0)
     ll = sr_ffbs_sweep!(rng, S.st, S.sp, u)
     lpost = ll + sr_params(S.sp, u)[1]
+    acc = false
+    if S.ridge
+        u, lpost, llv, acc = sr_ridge_move!(rng, S, u, lpost)
+        acc && (ll = llv)
+        if it >= 1 && it <= n_adapts                  # Robbins–Monro on log s, towards 30% acceptance
+            S.ridge_logs = clamp(S.ridge_logs + (acc - 0.3) / sqrt(it), log(1e-3), log(2.0))
+        end
+    end
+    S.ridge_acc = acc
     z = AdvancedHMC.phasepoint(rng, u, S.ham)
     t = AdvancedHMC.transition(rng, S.ham, S.kern, z)
     ts = AdvancedHMC.stat(t)
@@ -285,25 +376,26 @@ function sr_step!(rng, S::SRSampler, u::Vector{Float64}; it::Int = 0, n_adapts::
 end
 
 """
-    sr_gibbs_chain(rng, sp, Y; n_warmup, n_samples, target_accept, u0 = nothing) -> (draws, stats, u_final)
+    sr_gibbs_chain(rng, sp, Y; n_warmup, n_samples, target_accept, u0 = nothing, ridge = false) -> (draws, stats, u_final)
 
 One chain. `draws` is n_samples × (globals…, loglik, logpost), each row the state at which that
-iteration's FFBS ran; `stats` holds tree depth, divergences, step size and leapfrog steps.
+iteration's FFBS ran; `stats` holds tree depth, divergences, step size, leapfrog steps and whether the ridge move
+was accepted.
 """
 function sr_gibbs_chain(rng, sp::SRSpec, Y; n_warmup::Int, n_samples::Int, target_accept::Float64,
-                        u0 = nothing)
+                        u0 = nothing, ridge::Bool = false)
     u = u0 === nothing ? sr_init(rng, sp, Y) : copy(u0)
-    S = SRSampler(rng, sp, Y, u; target_accept)
+    S = SRSampler(rng, sp, Y, u; target_accept, ridge)
     ng = length(sp.gnames)
     draws = zeros(n_samples, ng + 2)
-    stats = zeros(n_samples, 4)
+    stats = zeros(n_samples, 5)
     for it in 1:(n_warmup + n_samples)
         unew, ts, ll, lpost = sr_step!(rng, S, u; it, n_adapts = n_warmup)
         if it > n_warmup
             j = it - n_warmup
             draws[j, 1:ng] .= sr_params(sp, u)[9]
             draws[j, ng + 1] = ll; draws[j, ng + 2] = lpost
-            stats[j, :] .= (ts.tree_depth, ts.numerical_error, ts.step_size, ts.n_steps)
+            stats[j, :] .= (ts.tree_depth, ts.numerical_error, ts.step_size, ts.n_steps, S.ridge_acc)
         end
         u = unew
     end
@@ -338,7 +430,7 @@ end
 
 """
     fit_seqrecall_exact(data, prior, model::SeqRecallNSUM; n_warmup, n_samples, n_chains, target_accept, rng,
-                        n_explore = 8, explore_warmup = 300, explore_samples = 100) -> (draws, chain, seconds)
+                        n_explore = 8, explore_warmup = 300, explore_samples = 100, ridge = false) -> (draws, chain, seconds)
 
 Exact posterior of θ under SeqRecallNSUM by two-block Gibbs (FFBS + NUTS), with chains on
 separate threads. The chain also holds every nuisance global, the marginal log-likelihood and
@@ -355,7 +447,7 @@ diagnostics. `seconds` includes both stages.
 function fit_seqrecall_exact(data::ARDData, prior::NSUMPrior, model::SeqRecallNSUM; n_warmup::Int = 1000,
                              n_samples::Int = 1000, n_chains::Int = 4, target_accept::Float64 = 0.8,
                              rng = Random.default_rng(), n_explore::Int = 8, explore_warmup::Int = 300,
-                             explore_samples::Int = 100)
+                             explore_samples::Int = 100, ridge::Bool = false)
     sp = SRSpec(data.design, prior, model)
     ng = length(sp.gnames)
     t1 = @elapsed begin
@@ -363,16 +455,16 @@ function fit_seqrecall_exact(data::ARDData, prior::NSUMPrior, model::SeqRecallNS
         ex = fetch.([Threads.@spawn begin
                          r = Xoshiro(seeds[c])
                          sr_gibbs_chain(r, sp, data.Y; n_warmup = explore_warmup, n_samples = explore_samples,
-                                        target_accept, u0 = sr_init_dispersed(r, sp, data.Y))
+                                        target_accept, u0 = sr_init_dispersed(r, sp, data.Y), ridge)
                      end for c in 1:n_explore])
     end
     best = argmax([mean(o[1][:, ng + 2]) for o in ex])
     u0 = ex[best][3]
     seeds = rand(rng, UInt64, n_chains)
     t2 = @elapsed outs = fetch.([Threads.@spawn sr_gibbs_chain(Xoshiro(seeds[c]), sp, data.Y; n_warmup, n_samples,
-                                                                target_accept, u0) for c in 1:n_chains])
+                                                                target_accept, u0, ridge) for c in 1:n_chains])
     vals = cat([hcat(o[1], o[2]) for o in outs]...; dims = 3)
-    internals = ["loglik", "logpost", "tree_depth", "numerical_error", "step_size", "n_steps"]
+    internals = ["loglik", "logpost", "tree_depth", "numerical_error", "step_size", "n_steps", "ridge_accept"]
     chain = MCMCChains.Chains(vals, Symbol.(vcat(sp.gnames, internals)), Dict(:internals => Symbol.(internals)))
     theta_draws(chain, prior), chain, t1 + t2
 end

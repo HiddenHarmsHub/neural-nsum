@@ -57,10 +57,14 @@ end
     hmc_diagnostics_ok(chain, Kh; rhat = 1.01, ess = 400) -> (ok, rhat_max, ess_min)
 
 R̂ and bulk ESS, checked on θ only (μ_d, σ_d and the hidden prevalences). Nuisance parameters
-such as SBM block labels may switch between chains without affecting θ.
+such as SBM block labels may switch between chains without affecting θ. With
+`hidden_only = true`, only the hidden prevalences are checked: under SeqRecallNSUM the degree
+level μ_d sits on a ridge with recall, κ and the estimation bias that the data do not resolve
+(the exact sampler mixes it at ESS ≈ 10), while the prevalences are nearly uncorrelated with
+it (|r| ≤ 0.12) and mix well; see scripts/12_hmc.jl.
 """
-function hmc_diagnostics_ok(chain, Kh::Int; rhat::Float64 = 1.01, ess::Float64 = 400.0)
-    syms = vcat([:μ_d, :σ_d], [Symbol("x[$k]") for k in 1:Kh])
+function hmc_diagnostics_ok(chain, Kh::Int; rhat::Float64 = 1.01, ess::Float64 = 400.0, hidden_only::Bool = false)
+    syms = vcat(hidden_only ? Symbol[] : [:μ_d, :σ_d], [Symbol("x[$k]") for k in 1:Kh])
     df = DataFrame(summarystats(chain[:, syms, :]))
     rmax = maximum(df.rhat); emin = minimum(df.ess_bulk)
     (rmax < rhat && emin > ess, rmax, emin)
