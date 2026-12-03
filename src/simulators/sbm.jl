@@ -91,7 +91,7 @@ function block_prevalences(p::AbstractVector, π::AbstractVector, ω::AbstractMa
 end
 
 function simulate_full(m::SBMNSUM, θ::AbstractVector, η::NamedTuple,
-                       design::ARDDesign, rng::AbstractRNG)
+                       design::ARDDesign, rng::AbstractRNG; Y::Union{Nothing, Matrix{Int}} = nothing)
     μ, σ, ph = split_theta(θ)
     p = vcat(design.p_known, ph)
     pois = m.count === :poisson
@@ -101,7 +101,7 @@ function simulate_full(m::SBMNSUM, θ::AbstractVector, η::NamedTuple,
     n = design.n
     b = rand(rng, Categorical(η.π), n)
     d = draw_degrees(rng, μ, σ, n; integer = !pois)
-    Y = Matrix{Int}(undef, n, length(p))
+    Y = _counts(Y, n, length(p))
     lq = pois ? p̃ : _binom_lq.(p̃)                  # (unused for Poisson)
     for k in eachindex(p), i in 1:n
         Y[i, k] = pois ? _rpois(rng, d[i] * p̃[b[i], k]) : _rbinom_fast(rng, d[i], p̃[b[i], k], lq[b[i], k])

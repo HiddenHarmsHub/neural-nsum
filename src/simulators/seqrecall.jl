@@ -160,19 +160,21 @@ end
 
 @inline _logistic(x) = x >= 0 ? 1 / (1 + exp(-x)) : (e = exp(x); e / (1 + e))
 
-simulate_full(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple, design::ARDDesign, rng::AbstractRNG) =
-    _seqrecall(m, θ, η, design, rng, true)
+simulate_full(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple, design::ARDDesign, rng::AbstractRNG;
+              Y::Union{Nothing, Matrix{Int}} = nothing) =
+    _seqrecall(m, θ, η, design, rng, true; Y)
 
 # `simulate` discards the latents, so skip storing x and the regime indicators
 # (the same draws, in the same order, so the same Y for a given rng)
 function simulate(m::SeqRecallNSUM, θ::AbstractVector, design::ARDDesign;
-                  rng::AbstractRNG = Random.default_rng())
+                  rng::AbstractRNG = Random.default_rng(), Y::Union{Nothing, Matrix{Int}} = nothing)
     η = sample_nuisance(m, design, rng)
-    first(_seqrecall(m, θ, η, design, rng, false))
+    first(_seqrecall(m, θ, η, design, rng, false; Y))
 end
 
 function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
-                    design::ARDDesign, rng::AbstractRNG, keep_latent::Bool)
+                    design::ARDDesign, rng::AbstractRNG, keep_latent::Bool;
+                    Y::Union{Nothing, Matrix{Int}} = nothing)
     μd, σd, ph = split_theta(θ)
     length(ph) == K_hidden(design) || error("θ has $(length(ph)) prevalences; design has $(K_hidden(design))")
     p = vcat(design.p_known, ph)
@@ -184,7 +186,7 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
     n = design.n
     qdist = η.κq == Inf ? nothing : Beta(η.mq * η.κq, (1 - η.mq) * η.κq)
 
-    Y = Matrix{Int}(undef, n, K)
+    Y = _counts(Y, n, K)
     X = keep_latent ? Matrix{Int}(undef, n, K) : Matrix{Int}(undef, 0, 0)
     E = keep_latent ? falses(n, K) : falses(0, 0)       # true where the item was enumerated
     A = keep_latent ? zeros(n) : zeros(0); Bv = keep_latent ? zeros(n) : zeros(0)   # α_i, β_i

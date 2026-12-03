@@ -126,7 +126,7 @@ function sample_nuisance(m::ClusteredNSUM, design::ARDDesign, rng::AbstractRNG)
 end
 
 function simulate_full(m::ClusteredNSUM, θ::AbstractVector, η::NamedTuple,
-                       design::ARDDesign, rng::AbstractRNG)
+                       design::ARDDesign, rng::AbstractRNG; Y::Union{Nothing, Matrix{Int}} = nothing)
     _check(m)
     μd, σd, ph = split_theta(θ)
     length(ph) == K_hidden(design) || error("θ has $(length(ph)) prevalences; design has $(K_hidden(design))")
@@ -147,7 +147,7 @@ function simulate_full(m::ClusteredNSUM, θ::AbstractVector, η::NamedTuple,
     # data set, and garbage collection limited thread scaling.)
     sρ, sε = sqrt(η.ρ_d), sqrt(1 - η.ρ_d)
     d = zeros(Int, n)
-    Y = zeros(Int, n, K)
+    Y = _counts(Y, n, K; zero = true)
     L = zeros(Int, n)
     byc = [Int[] for _ in 1:C]
     for i in 1:n

@@ -12,8 +12,10 @@ this scale internally.
 Every simulator implements the [`ARDModel`](@ref) interface:
 
     sample_nuisance(model, design, rng)          -> η::NamedTuple
-    simulate_full(model, θ, η, design, rng)      -> (Y::Matrix{Int}, latent::NamedTuple)
-    simulate(model, θ, design; rng)              -> Y::Matrix{Int}   (draws η)
+    simulate_full(model, θ, η, design, rng; Y)   -> (Y::Matrix{Int}, latent::NamedTuple)
+    simulate(model, θ, design; rng, Y)           -> Y::Matrix{Int}   (draws η)
+
+(`Y` optional: a buffer to fill in place instead of allocating.)
 
 `Y` is `n × (K′ + K)`, with the known-population columns first and the hidden
 columns after them.

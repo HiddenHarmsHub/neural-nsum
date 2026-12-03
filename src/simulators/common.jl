@@ -9,8 +9,9 @@ nuisance **priors**. The nuisance values η are drawn per data set by
 
 Required methods:
 - `sample_nuisance(model, design, rng) -> NamedTuple`
-- `simulate_full(model, θ, η, design, rng) -> (Y, latent)`, where `latent`
-  includes at least `d` (the per-respondent degrees)
+- `simulate_full(model, θ, η, design, rng; Y = nothing) -> (Y, latent)`, where `latent`
+  includes at least `d` (the per-respondent degrees). A given `Y` (n × K_total) is
+  filled in place and returned (see [`_counts`](@ref)); otherwise a new one is allocated
 - `model_name(model) -> String`
 """
 abstract type ARDModel end
@@ -20,14 +21,31 @@ function simulate_full end
 function model_name end
 
 """
-    simulate(model, θ, design; rng) -> Matrix{Int}
+    simulate(model, θ, design; rng, Y = nothing) -> Matrix{Int}
 
-Draw η from the nuisance prior, then simulate `Y` given (θ, η).
+Draw η from the nuisance prior, then simulate `Y` given (θ, η). Pass a buffer `Y`
+(n × K_total, `Matrix{Int}`) to fill it in place instead of allocating: the result
+is then `Y` itself, so copy it before reusing the buffer if you need to keep it.
 """
 function simulate(model::ARDModel, θ::AbstractVector, design::ARDDesign;
-                  rng::AbstractRNG = Random.default_rng())
+                  rng::AbstractRNG = Random.default_rng(), Y::Union{Nothing, Matrix{Int}} = nothing)
     η = sample_nuisance(model, design, rng)
-    first(simulate_full(model, θ, η, design, rng))
+    first(simulate_full(model, θ, η, design, rng; Y))
+end
+
+"""
+    _counts(Y, n, K; zero = false) -> Matrix{Int}
+
+The count matrix a simulator fills: the buffer `Y` if given (checked to be n × K, and
+zeroed if `zero`), else a new one. Reusing a buffer changes no random draws, so the
+simulated data are identical either way. The simulators that leave `zero = false` write
+every entry.
+"""
+function _counts(Y::Union{Nothing, Matrix{Int}}, n::Int, K::Int; zero::Bool = false)
+    Y === nothing && return zero ? zeros(Int, n, K) : Matrix{Int}(undef, n, K)
+    size(Y) == (n, K) || error("count buffer is $(size(Y, 1)) × $(size(Y, 2)); the design needs $n × $K")
+    zero && fill!(Y, 0)
+    Y
 end
 
 """

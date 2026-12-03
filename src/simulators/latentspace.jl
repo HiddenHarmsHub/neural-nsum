@@ -37,14 +37,14 @@ function _activations(z, μ, τ)
 end
 
 function simulate_full(m::LatentSpaceNSUM, θ::AbstractVector, η::NamedTuple,
-                       design::ARDDesign, rng::AbstractRNG)
+                       design::ARDDesign, rng::AbstractRNG; Y::Union{Nothing, Matrix{Int}} = nothing)
     μd, σd, ph = split_theta(θ)
     p = vcat(design.p_known, ph)
     n, Kk = design.n, K_known(design)
     Wc = _activations(η.z, η.μ, η.τ)
     W = m.known_structure ? Wc : hcat(ones(n, Kk), Wc)
     d = draw_degrees(rng, μd, σd, n; integer = false)
-    Y = Matrix{Int}(undef, n, length(p))
+    Y = _counts(Y, n, length(p))
     for k in eachindex(p), i in 1:n
         Y[i, k] = _rpois(rng, d[i] * p[k] * W[i, k])
     end

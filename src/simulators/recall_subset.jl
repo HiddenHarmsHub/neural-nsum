@@ -32,12 +32,12 @@ function sample_nuisance(m::RecallSubsetNSUM, design::ARDDesign, rng::AbstractRN
 end
 
 function simulate_full(m::RecallSubsetNSUM, θ::AbstractVector, η::NamedTuple,
-                       design::ARDDesign, rng::AbstractRNG)
+                       design::ARDDesign, rng::AbstractRNG; Y::Union{Nothing, Matrix{Int}} = nothing)
     μd, σd, ph = split_theta(θ)
     p = vcat(design.p_known, ph)
     n = design.n
     d = draw_degrees(rng, μd, σd, n; integer = false)
-    Y = Matrix{Int}(undef, n, length(p))
+    Y = _counts(Y, n, length(p))
     for k in eachindex(p), i in 1:n
         Y[i, k] = _rpois(rng, d[i] * η.q[i] * p[k])
     end

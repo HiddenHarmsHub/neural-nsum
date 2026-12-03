@@ -21,12 +21,12 @@ model_name(m::StandardNSUM) = "standard_" * String(m.count)
 sample_nuisance(::StandardNSUM, ::ARDDesign, ::AbstractRNG) = NamedTuple()
 
 function simulate_full(m::StandardNSUM, θ::AbstractVector, η::NamedTuple,
-                       design::ARDDesign, rng::AbstractRNG)
+                       design::ARDDesign, rng::AbstractRNG; Y::Union{Nothing, Matrix{Int}} = nothing)
     μ, σ, ph = split_theta(θ)
     length(ph) == K_hidden(design) || error("θ has $(length(ph)) prevalences; design has $(K_hidden(design))")
     p = vcat(design.p_known, ph)
     n = design.n
-    Y = Matrix{Int}(undef, n, length(p))
+    Y = _counts(Y, n, length(p))
     if m.count === :binomial
         d = draw_degrees(rng, μ, σ, n; integer = true)
         lq = _binom_lq.(p)

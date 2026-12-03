@@ -210,14 +210,22 @@ end
 
 # Run f(b, R) for b in 1:B on parallel tasks, one per chunk of indices, each with its own
 # n × K_known scratch matrix R for the summaries (so a batch allocates it once per task, not
-# once per data set). Results do not depend on the chunking.
-function _foreach_chunk(f, B::Int, n::Int, c::ExpertConfig)
+# once per data set). With `counts = true`, f(b, R, Y) also gets a per-task n × K_total
+# count buffer for the simulator. Results do not depend on the chunking.
+function _foreach_chunk(f, B::Int, n::Int, c::ExpertConfig; counts::Bool = false)
     nchunks = min(B, Threads.nthreads())
     @sync for r in Iterators.partition(1:B, cld(B, nchunks))
         Threads.@spawn begin
             R = Matrix{Float64}(undef, n, c.Kk)
-            for b in r
-                f(b, R)
+            if counts
+                Y = Matrix{Int}(undef, n, c.Kk + c.Kh)
+                for b in r
+                    f(b, R, Y)
+                end
+            else
+                for b in r
+                    f(b, R)
+                end
             end
         end
     end
