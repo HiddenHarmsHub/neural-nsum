@@ -237,16 +237,17 @@ function make_simulator(model::ARDModel, design::ARDDesign, prior::NSUMPrior;
                         rng::AbstractRNG = Random.default_rng())
     T = BoundedTransform(prior)
     ec = ExpertConfig(design)
+    pool = ScratchPool(design.n, ec; counts = true)      # working arrays reused across calls
     function (U::AbstractMatrix)
         Θ = from_unbounded(T, Float64.(U))
         K = size(Θ, 2)
         seeds = rand(rng, UInt64, K)
-        # simulate and featurise each data set on the same task, reusing one count buffer and
-        # one summary scratch matrix per task (the counts are consumed before the next draw)
+        # simulate and featurise each data set on the same task, with a count buffer and summary
+        # scratch from the pool (the counts are consumed before the next draw into the buffer)
         X = Array{Float32}(undef, K_total(design), design.n, K)
         S = Matrix{Float32}(undef, summary_dim(ec), K)
-        _foreach_chunk(K, design.n, ec; counts = true) do j, R, Ybuf
-            _featurise!(X, S, j, simulate(model, Θ[:, j], design; rng = Xoshiro(seeds[j]), Y = Ybuf), ec, R)
+        _foreach_chunk(K, pool) do j, scr, Ybuf
+            _featurise!(X, S, j, simulate(model, Θ[:, j], design; rng = Xoshiro(seeds[j]), Y = Ybuf), ec, scr)
         end
         ARDBatch(X, S)
     end

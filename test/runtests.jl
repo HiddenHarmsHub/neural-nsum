@@ -476,9 +476,32 @@ end
     @test NeuralNSUM._rbinom_fast(rng, 7, 1.0) == 7
 end
 
+@testset "lookup tables and caches give the exact values" begin
+    @test all(NeuralNSUM._log1p_int(x) === log1p(x) for x in [0:5000; 10^6])
+    c = fill(NaN, NeuralNSUM._POW_CACHE_N)
+    for ζ in (0.4, 0.73, 1.0), x in [0, 1, 7, 1023, 1024, 50_000, 7]
+        @test NeuralNSUM._pow_cached!(c, x, ζ) === x^ζ
+        fill!(c, NaN)
+    end
+    d = toy_design(n = 60, cluster_size = 10)
+    dc = NeuralNSUM._design_consts(d)
+    @test (dc.cid, dc.sizes) == NeuralNSUM.cluster_index(d)
+    @test (dc.order, dc.gaps) == NeuralNSUM.answer_order(d)
+    @test NeuralNSUM._design_consts(d) === dc                     # computed once per design
+    @test sort(reduce(vcat, dc.byc)) == 1:60 && all(dc.cid[i] == c for c in eachindex(dc.byc) for i in dc.byc[c])
+end
+
+@testset "SeqRecall fast_binomial: exact draws unchanged by default" begin
+    d = toy_design(n = 60, cluster_size = 10)
+    θ = vcat(5.0, 0.6, fill(0.01, K_hidden(d)))
+    @test simulate(SeqRecallNSUM(), θ, d; rng = Xoshiro(1)) == simulate(SeqRecallNSUM(fast_binomial = false), θ, d; rng = Xoshiro(1))
+    @test size(simulate(SeqRecallNSUM(fast_binomial = true), θ, d; rng = Xoshiro(1))) == (60, K_total(d))
+end
+
 @testset "fused simulation and features agree with simulate + ard_batch" begin
     for (m, d) in [(StandardNSUM(), toy_design(n = 80, cluster_size = 10)),
-                   (ClusteredNSUM(), toy_design(n = 80, cluster_size = 10))]
+                   (ClusteredNSUM(), toy_design(n = 80, cluster_size = 10)),
+                   (SeqRecallNSUM(fast_binomial = true), toy_design(n = 80, cluster_size = 10))]
         prior = default_sim_prior()
         rng = Xoshiro(3)
         U = make_sampler(prior; rng)(9)
@@ -490,6 +513,13 @@ end
         b0 = ard_batch(Ys, NeuralNSUM.ExpertConfig(d))
         @test b.X == b0.X && b.S == b0.S
         @test b.X == log1p.(Float32.(permutedims(cat(Ys...; dims = 3), (2, 1, 3))))
+        # a second call reuses the pooled buffers and still matches plain simulation
+        rng2 = Xoshiro(5); sim2 = make_simulator(m, d, prior; rng = rng2)
+        sim2(U)
+        ref = copy(rng2); b2 = sim2(U)
+        seeds2 = rand(ref, UInt64, 9)
+        b20 = ard_batch([simulate(m, Θ[:, j], d; rng = Xoshiro(seeds2[j])) for j in 1:9], NeuralNSUM.ExpertConfig(d))
+        @test b2.X == b20.X && b2.S == b20.S
     end
 end
 

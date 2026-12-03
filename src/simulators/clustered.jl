@@ -91,7 +91,7 @@ end
 
 function sample_nuisance(m::ClusteredNSUM, design::ARDDesign, rng::AbstractRNG)
     _check(m)
-    cid, sizes = cluster_index(design)
+    dc = _design_consts(design); cid, sizes = dc.cid, dc.sizes   # shared, read-only
     C = length(sizes)
     Kk, Kh = K_known(design), K_hidden(design)
     a = rand(rng, m.a_dist)
@@ -132,7 +132,8 @@ function simulate_full(m::ClusteredNSUM, θ::AbstractVector, η::NamedTuple,
     length(ph) == K_hidden(design) || error("θ has $(length(ph)) prevalences; design has $(K_hidden(design))")
     p = vcat(design.p_known, ph)
     K = length(p)
-    cid, sizes = cluster_index(design)
+    dc = _design_consts(design)                           # shared, read-only
+    cid, sizes, byc = dc.cid, dc.sizes, dc.byc
     C = length(sizes)
     n = design.n
     φ = block_prevalences(p, η.π, η.ω)                     # U × K
@@ -149,10 +150,6 @@ function simulate_full(m::ClusteredNSUM, θ::AbstractVector, η::NamedTuple,
     d = zeros(Int, n)
     Y = _counts(Y, n, K; zero = true)
     L = zeros(Int, n)
-    byc = [Int[] for _ in 1:C]
-    for i in 1:n
-        push!(byc[cid[i]], i)
-    end
     Smax = maximum(η.S)
     perm = Vector{Int}(undef, Smax)
     mask = falses(Smax)

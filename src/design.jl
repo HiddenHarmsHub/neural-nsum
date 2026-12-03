@@ -90,6 +90,34 @@ function cluster_index(d::ARDDesign)
     end
     cid, sizes
 end
+
+# Design constants the simulators need for every data set, computed once per design and
+# shared by all threads: the cluster index and sizes, the respondents of each cluster (in
+# order), and the answer order. Read-only: callers must not mutate the returned arrays, and
+# a design must not be mutated after its first simulation. Keyed by the design object (`===`).
+struct DesignConsts
+    cid::Vector{Int}
+    sizes::Vector{Int}
+    byc::Vector{Vector{Int}}
+    order::Vector{Int}
+    gaps::Vector{Int}
+end
+const _DESIGN_CONSTS = IdDict{ARDDesign, DesignConsts}()
+const _DESIGN_CONSTS_LOCK = ReentrantLock()
+
+function _design_consts(d::ARDDesign)::DesignConsts
+    lock(_DESIGN_CONSTS_LOCK) do
+        get!(_DESIGN_CONSTS, d) do
+            cid, sizes = cluster_index(d)
+            byc = [Int[] for _ in eachindex(sizes)]
+            for i in eachindex(cid)
+                push!(byc[cid[i]], i)
+            end
+            order, gaps = answer_order(d)
+            DesignConsts(cid, sizes, byc, collect(Int, order), collect(Int, gaps))
+        end
+    end
+end
 known_block(d::ARDDesign)  = 1:K_known(d)
 hidden_block(d::ARDDesign) = (K_known(d) + 1):K_total(d)
 

@@ -75,11 +75,16 @@ and floors at 1. Poisson models keep d continuous, so the HMC positive control
 (which has a continuous d) is exactly well specified.
 """
 function draw_degrees(rng::AbstractRNG, μ::Real, σ::Real, n::Int; integer::Bool)
-    d = exp.(μ .+ σ .* randn(rng, n))
+    d = randn(rng, n)
+    @. d = exp(μ + σ * d)                 # in place: the same draws and values, one allocation fewer
     integer ? max.(1, round.(Int, d)) : d
 end
 
 @inline _rpois(rng, λ) = λ <= 0 ? 0 : rand(rng, Poisson(λ))
+
+# log1p(x) for integer x ≥ 0 from a table (bit-identical to log1p(x)); used in hot loops
+const _LOG1P_INT = [log1p(Float64(x)) for x in 0:4095]
+@inline _log1p_int(x::Integer) = 0 <= x < length(_LOG1P_INT) ? @inbounds(_LOG1P_INT[x + 1]) : log1p(x)
 @inline _rbinom(rng, n, p) = p <= 0 ? 0 : (p >= 1 ? n : rand(rng, Binomial(n, p)))
 
 """

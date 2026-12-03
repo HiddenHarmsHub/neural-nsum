@@ -66,21 +66,43 @@ const _LOG_HALF = [log(y + 0.5) for y in 0:(_LOG_TABLE_N - 1)]
 @inline _log_half(y::Integer) = 0 <= y < _LOG_TABLE_N ? @inbounds(_LOG_HALF[y + 1]) : log(y + 0.5)
 
 """
-    expert_summaries(c::ExpertConfig, Y) -> Vector{Float32}
+    SummaryScratch(n, Kk)
+
+Working arrays of [`expert_summaries`](@ref) for an n-respondent design with Kk known
+populations, reused across data sets to cut allocation (and garbage collection, which
+stops every thread) in the training simulator. Every entry used is overwritten per call.
+"""
+struct SummaryScratch
+    R::Matrix{Float64}        # n × Kk leave-one-out residuals
+    tot::Vector{Int}          # n known-population row totals
+    d̂::Vector{Float64}        # n Killworth degrees
+    ld::Vector{Float64}       # n log1p degrees
+    cache::Vector{Float64}    # log-term cache, grown as needed
+end
+SummaryScratch(n::Int, Kk::Int) = SummaryScratch(Matrix{Float64}(undef, n, Kk), Vector{Int}(undef, n),
+                                                 Vector{Float64}(undef, n), Vector{Float64}(undef, n), Float64[])
+
+"""
+    expert_summaries(c::ExpertConfig, Y; scratch) -> Vector{Float32}
 
 Set-level summaries of one data set `Y` (n × (K′+K)), in the order of
 [`expert_names`](@ref). Ratios are smoothed, so every entry is finite for any
 data set, including all-zero columns.
 """
 function expert_summaries(c::ExpertConfig, Y::AbstractMatrix{<:Integer};
-                          R::Matrix{Float64} = Matrix{Float64}(undef, size(Y, 1), c.Kk))
+                          scratch::SummaryScratch = SummaryScratch(size(Y, 1), c.Kk))
     n, K = size(Y)
-    size(R) == (n, c.Kk) || error("scratch R must be n × K_known")
+    size(scratch.R) == (n, c.Kk) || error("scratch is for $(size(scratch.R, 1)) × $(size(scratch.R, 2)); need $n × $(c.Kk)")
+    R, tot, d̂, ld = scratch.R, scratch.tot, scratch.d̂, scratch.ld
     Kk, Kh = c.Kk, c.Kh
     Yk = view(Y, :, 1:Kk)
     P = sum(c.p_known)
-    d̂ = vec(sum(Yk; dims = 2)) ./ P
-    ld = log1p.(d̂)
+    fill!(tot, 0)
+    @inbounds for k in 1:Kk, i in 1:n                  # integer sums: exact in any order
+        tot[i] += Yk[i, k]
+    end
+    d̂ .= tot ./ P
+    ld .= log1p.(d̂)
     Yh = view(Y, :, (Kk + 1):K)
     logp̂ = log.((vec(sum(Yh; dims = 1)) .+ 0.5) ./ (sum(d̂) + 1.0))
     zh = [count(iszero, view(Yh, :, k)) / n for k in 1:Kh]
@@ -101,21 +123,22 @@ function expert_summaries(c::ExpertConfig, Y::AbstractMatrix{<:Integer};
     lm = lmean[1:Kk]
     slope = cov(lp, lm) / var(lp)
     # residuals against the leave-one-out Killworth degree
-    tot = vec(sum(Yk; dims = 2))
     # R (n × Kk, scratch: every entry is overwritten) holds them
     # The log term depends on (k, m = tot_i − y_ik) only, and m takes few distinct values, so
     # it is cached per k (NaN = not yet computed); same expression, so identical values.
     mmax = maximum(tot)
-    cache = (mmax <= 1_000_000 && all(>=(0), Yk)) ? Vector{Float64}(undef, mmax + 1) : nothing
+    usecache = mmax <= 1_000_000 && all(>=(0), Yk)
+    cache = scratch.cache
+    usecache && length(cache) < mmax + 1 && resize!(cache, mmax + 1)
     @inbounds for k in 1:Kk
-        isnothing(cache) || fill!(cache, NaN)
+        usecache && fill!(view(cache, 1:(mmax + 1)), NaN)
         for i in 1:n
             m = tot[i] - Yk[i, k]
-            lt = isnothing(cache) ? NaN : cache[m + 1]
+            lt = usecache ? cache[m + 1] : NaN
             if isnan(lt)
                 dloo = m / (P - c.p_known[k])
                 lt = log(dloo * c.p_known[k] + 0.5)
-                isnothing(cache) || (cache[m + 1] = lt)
+                usecache && (cache[m + 1] = lt)
             end
             R[i, k] = _log_half(Yk[i, k]) - lt
         end
@@ -188,44 +211,70 @@ function ard_batch(Ys::AbstractVector{<:AbstractMatrix{<:Integer}}, c::ExpertCon
     n, K = size(Ys[1])
     X = Array{Float32}(undef, K, n, B)
     S = Matrix{Float32}(undef, summary_dim(c), B)
-    _foreach_chunk(B, n, c) do b, R
+    _foreach_chunk(B, ScratchPool(n, c)) do b, scr, _
         Y = Ys[b]
         size(Y) == (n, K) || error("all data sets in a batch must have the same design")
-        _featurise!(X, S, b, Y, c, R)
+        _featurise!(X, S, b, Y, c, scr)
     end
     ARDBatch(X, S)
 end
 
 # Write data set `Y` into slot b of a batch: log1p counts into X[:, :, b], summaries into S[:, b].
 function _featurise!(X::Array{Float32, 3}, S::Matrix{Float32}, b::Int, Y::AbstractMatrix{<:Integer},
-                     c::ExpertConfig, R::Matrix{Float64})
+                     c::ExpertConfig, scratch::SummaryScratch)
     n, K = size(Y)
     (K, n) == (size(X, 1), size(X, 2)) || error("data set is $n × $K; the batch expects $(size(X, 2)) × $(size(X, 1))")
     @inbounds for i in 1:n, k in 1:K
         X[k, i, b] = _log1p_count(Y[i, k])
     end
-    S[:, b] .= expert_summaries(c, Y; R)
+    S[:, b] .= expert_summaries(c, Y; scratch)
     nothing
 end
 
-# Run f(b, R) for b in 1:B on parallel tasks, one per chunk of indices, each with its own
-# n × K_known scratch matrix R for the summaries (so a batch allocates it once per task, not
-# once per data set). With `counts = true`, f(b, R, Y) also gets a per-task n × K_total
-# count buffer for the simulator. Results do not depend on the chunking.
-function _foreach_chunk(f, B::Int, n::Int, c::ExpertConfig; counts::Bool = false)
+# Working arrays for one task: the summaries' scratch, and (for the simulator) a count buffer.
+const _TaskScratch = Tuple{SummaryScratch, Union{Nothing, Matrix{Int}}}
+
+"""
+    ScratchPool(n, c::ExpertConfig; counts = false)
+
+Per-task working arrays, kept between calls. The training simulator is called once per batch
+(64 data sets), so giving every task new arrays on each call would still allocate about 1 MB per
+task per batch; a pool owned by the simulator reuses them for the whole run. With
+`counts = true` each item also holds an n × K_total count buffer. Thread-safe.
+"""
+struct ScratchPool
+    n::Int
+    c::ExpertConfig
+    counts::Bool
+    items::Vector{_TaskScratch}
+    lock::ReentrantLock
+end
+ScratchPool(n::Int, c::ExpertConfig; counts::Bool = false) =
+    ScratchPool(n, c, counts, _TaskScratch[], ReentrantLock())
+
+function _acquire(p::ScratchPool)::_TaskScratch
+    lock(p.lock) do
+        isempty(p.items) || return pop!(p.items)
+        (SummaryScratch(p.n, p.c.Kk), p.counts ? Matrix{Int}(undef, p.n, p.c.Kk + p.c.Kh) : nothing)
+    end
+end
+_release(p::ScratchPool, x::_TaskScratch) = (lock(() -> push!(p.items, x), p.lock); nothing)
+
+# Run f(b, scratch, Y) for b in 1:B on parallel tasks, one per chunk of indices, each with
+# working arrays from `pool` (Y is the count buffer, or nothing without `counts`). Results do
+# not depend on the chunking or on which arrays a task gets.
+function _foreach_chunk(f, B::Int, pool::ScratchPool)
     nchunks = min(B, Threads.nthreads())
     @sync for r in Iterators.partition(1:B, cld(B, nchunks))
         Threads.@spawn begin
-            R = Matrix{Float64}(undef, n, c.Kk)
-            if counts
-                Y = Matrix{Int}(undef, n, c.Kk + c.Kh)
+            item = _acquire(pool)
+            try
+                scr, Y = item
                 for b in r
-                    f(b, R, Y)
+                    f(b, scr, Y)
                 end
-            else
-                for b in r
-                    f(b, R)
-                end
+            finally
+                _release(pool, item)
             end
         end
     end

@@ -104,6 +104,11 @@ Every keyword is the prior of one nuisance parameter, drawn once per data set:
 | `hidden_shift_dist` | extra log-visibility of the hidden populations: one distribution (shared h) or a vector (h_k; then no hidden s_τ scatter). See `visibility_prior()` | Dirac(0) | 0 |
 
 `t5`, `t10` are the heaping thresholds (fixed). The defaults are 5 and 10.
+
+`fast_binomial = true` draws the recall step y | x with [`_rbinom_fast`](@ref) instead of
+Distributions: the same distribution, a different random stream, and a faster simulator.
+It is off by default, so `pc_seqrecall_sub150` (whose test sets the saved HMC fits match)
+and the Geweke test keep their exact draws; the ESPHS configs switch it on.
 In ESPHS, 5 and 10 are both heavily over-represented
 (`results/signatures/heaping_hist.csv`).
 """
@@ -127,11 +132,12 @@ Base.@kwdef struct SeqRecallNSUM <: ARDModel
     hidden_shift_dist::Union{UnivariateDistribution, Vector{<:UnivariateDistribution}} = Dirac(0.0)
     t5::Float64 = 5.0
     t10::Float64 = 10.0
+    fast_binomial::Bool = false
 end
 model_name(::SeqRecallNSUM) = "seqrecall"
 
 function sample_nuisance(m::SeqRecallNSUM, design::ARDDesign, rng::AbstractRNG)
-    _, sizes = cluster_index(design)
+    sizes = _design_consts(design).sizes
     C = length(sizes)
     (; mq = rand(rng, m.mq_dist), κq = rand(rng, m.κq_dist),
        α0 = rand(rng, m.α0_dist), sα = rand(rng, m.sα_dist),
@@ -158,6 +164,17 @@ function heap(rng::AbstractRNG, z::Real; h5::Real, h10::Real, t5::Real = 5.0, t1
     round(Int, z)
 end
 
+# x^ζ for integer x ≥ 0 (the same value as x^ζ), from the per-data-set cache when x is small
+const _POW_CACHE_N = 1024
+@inline function _pow_cached!(cache::Vector{Float64}, x::Int, ζ::Real)
+    0 <= x < length(cache) || return x^ζ
+    @inbounds v = cache[x + 1]
+    isnan(v) || return v
+    v = x^ζ
+    @inbounds cache[x + 1] = v
+    v
+end
+
 @inline _logistic(x) = x >= 0 ? 1 / (1 + exp(-x)) : (e = exp(x); e / (1 + e))
 
 simulate_full(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple, design::ARDDesign, rng::AbstractRNG;
@@ -181,8 +198,8 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
     K = length(p)
     τ = visibility_factors(p, K_known(design); ψ = η.ψ, sτ = η.sτ, h = η.h, e = η.e,
                            p_ref = reference_prevalence(design))
-    order, gaps = answer_order(design)
-    cid, _ = cluster_index(design)
+    dc = _design_consts(design)                           # shared, read-only
+    order, gaps, cid = dc.order, dc.gaps, dc.cid
     n = design.n
     qdist = η.κq == Inf ? nothing : Beta(η.mq * η.κq, (1 - η.mq) * η.κq)
 
@@ -192,6 +209,8 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
     A = keep_latent ? zeros(n) : zeros(0); Bv = keep_latent ? zeros(n) : zeros(0)   # α_i, β_i
     d = draw_degrees(rng, μd, σd, n; integer = false)
     q = isnothing(qdist) ? fill(η.mq, n) : rand(rng, qdist, n)
+    # x^ζ for small integer x, cached for this data set (NaN = not yet computed)
+    powc = fill(NaN, _POW_CACHE_N)
     for i in 1:n
         c = cid[i]
         α = η.α0 + η.sα * randn(rng)
@@ -203,15 +222,16 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
             F += gaps[j] * η.c0
             x = _rpois(rng, d[i] * p[k] * τ[k])
             keep_latent && (X[i, k] = x)
-            logit = α - η.κ * log1p(x) - η.γ * log1p(F)
+            logit = α - η.κ * _log1p_int(x) - η.γ * log1p(F)
             vk = η.sI * η.v[c, k]
             if rand(rng) < _logistic(logit)
-                y = _rbinom(rng, x, η.sI == 0 ? q[i] : _logistic(lq + vk))
+                pr = η.sI == 0 ? q[i] : _logistic(lq + vk)
+                y = m.fast_binomial ? _rbinom_fast(rng, x, pr) : _rbinom(rng, x, pr)
                 F += y
                 keep_latent && (E[i, k] = true)
             else
                 y = x == 0 ? 0 :
-                    heap(rng, x^η.ζ * exp(β + vk + η.sε * randn(rng)); h5 = η.h5, h10 = η.h10,
+                    heap(rng, _pow_cached!(powc, x, η.ζ) * exp(β + vk + η.sε * randn(rng)); h5 = η.h5, h10 = η.h10,
                          t5 = m.t5, t10 = m.t10)
                 F += η.c0
             end

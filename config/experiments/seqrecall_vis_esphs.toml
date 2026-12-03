@@ -3,6 +3,7 @@ name = "seqrecall_vis_esphs"
 
 [model]
 type = "SeqRecallNSUM"
+fast_binomial = true   # faster recall draws (same distribution, new stream); see SeqRecallNSUM
 hidden_shift = "visibility_prior"
 
 [design]
