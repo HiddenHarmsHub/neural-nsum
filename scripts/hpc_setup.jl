@@ -46,13 +46,13 @@ elseif mode == "check"
     g_nbe, g_b, g_U = gpu(nbe), gpu(b), gpu(U)
     # without this, a no-op gpu() compares the CPU with itself and the check passes vacuously
     on_gpu = g_b.X isa CuArray && g_U isa CuArray && g_nbe.network[1].Pc isa CuArray &&
-             all(x -> x isa CuArray, filter(x -> x isa AbstractArray, collect(Flux.fleaves(g_nbe))))
+             all(x -> x isa CuArray, filter(x -> x isa AbstractArray, collect(Flux.Functors.fleaves(g_nbe))))
     println("  arrays on the GPU: ", on_gpu)
     gpu_out = cpu(g_nbe(g_b))
     println("  NBE forward, max |GPU − CPU| = ", maximum(abs.(gpu_out .- cpu_out)))
     l, gr = Flux.withgradient(e -> quantileloss(e(g_b), g_U, e.probs), g_nbe)
     println("  NBE gradient on GPU: loss = $l, gradient finite = ",
-            all(x -> all(isfinite, x), filter(x -> x isa AbstractArray, collect(Flux.fleaves(gr[1])))))
+            all(x -> all(isfinite, x), filter(x -> x isa AbstractArray, collect(Flux.Functors.fleaves(gr[1])))))
     npe = build_npe(nbe; num_coupling_layers = 2)
     g_npe = gpu(npe)
     ld = cpu(g_npe((g_b, g_U)))
