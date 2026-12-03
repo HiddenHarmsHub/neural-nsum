@@ -20,6 +20,7 @@ using NeuralEstimators: quantileloss
 length(ARGS) >= 2 || error("usage: scripts/10_train.jl <config> <member>")
 const CONFIG, MEMBER = ARGS[1], parse(Int, ARGS[2])
 const USE_GPU = get(ENV, "USE_GPU", "1") == "1" && CUDA.functional()
+USE_GPU && use_cuda!()   # Flux.gpu is a no-op without this (see use_cuda!)
 
 ex = load_experiment(CONFIG)
 cfg = ex.cfg

@@ -32,6 +32,7 @@ elseif mode == "check"
         exit(0)
     end
     CUDA.versioninfo()
+    use_cuda!()
     println("\nGPU test: summary network, NBE and NPE on a clustered toy design")
     d = toy_design(n = 400, cluster_size = 20)
     prior = default_sim_prior()
@@ -43,6 +44,10 @@ elseif mode == "check"
     b = make_simulator(m, d, prior; rng = Xoshiro(2))(U)
     cpu_out = nbe(b)
     g_nbe, g_b, g_U = gpu(nbe), gpu(b), gpu(U)
+    # without this, a no-op gpu() compares the CPU with itself and the check passes vacuously
+    on_gpu = g_b.X isa CuArray && g_U isa CuArray && g_nbe.network[1].Pc isa CuArray &&
+             all(x -> x isa CuArray, filter(x -> x isa AbstractArray, collect(Flux.fleaves(g_nbe))))
+    println("  arrays on the GPU: ", on_gpu)
     gpu_out = cpu(g_nbe(g_b))
     println("  NBE forward, max |GPU − CPU| = ", maximum(abs.(gpu_out .- cpu_out)))
     l, gr = Flux.withgradient(e -> quantileloss(e(g_b), g_U, e.probs), g_nbe)
@@ -62,7 +67,7 @@ elseif mode == "check"
         CUDA.synchronize()
     end
     println("  20 NBE gradient steps (batch 64, n = 400): $(round(t; digits = 2)) s")
-    ok = maximum(abs.(gpu_out .- cpu_out)) < 1e-3 && all(isfinite, ld)
+    ok = on_gpu && maximum(abs.(gpu_out .- cpu_out)) < 1e-3 && all(isfinite, ld)
     println(ok ? "\nGPU check PASSED" : "\nGPU check FAILED")
     exit(ok ? 0 : 1)
 else

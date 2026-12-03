@@ -429,6 +429,26 @@ end
 _apply(est, b::ARDBatch, use_gpu) = use_gpu ? cpu(gpu(est)(gpu(b))) : est(b)
 
 """
+    use_cuda!()
+
+Make `Flux.gpu` (and so NeuralEstimators' `use_gpu = true`) move data to CUDA. Call it
+after `using CUDA`, when `CUDA.functional()`. Errors if `gpu` still returns CPU arrays.
+
+Flux's `gpu` picks its device through MLDataDevices, which selects CUDA only if cuDNN.jl
+is also loaded; without it `gpu(x)` silently returns `x`, and "GPU" training runs on the
+CPU. cuDNN cannot be added to this Manifest without upgrading the pinned CUDA stack, and
+none of these networks needs it (Dense layers and `batched_mul`, i.e. CUBLAS), so the
+CUDA device is set directly, as the MLDataDevices documentation allows.
+"""
+function use_cuda!()
+    MLD = Flux.MLDataDevices
+    MLD.GPU_DEVICE[] = MLD.CUDADevice(nothing)
+    MLD.get_device_type(gpu(zeros(Float32, 2))) <: MLD.CUDADevice ||
+        error("Flux.gpu does not move arrays to CUDA: is CUDA.jl loaded and functional?")
+    nothing
+end
+
+"""
     posterior_quantiles_batch(est, b::ARDBatch, prior; chunk = 128, use_gpu = false) -> d × T × m
 
 Quantiles on the θ scale. `est` may be one estimator or a vector of ensemble

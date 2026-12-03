@@ -23,6 +23,7 @@ using CUDA
 using CairoMakie
 
 const USE_GPU = get(ENV, "USE_GPU", "1") == "1" && CUDA.functional()
+USE_GPU && use_cuda!()   # Flux.gpu is a no-op without this (see use_cuda!)
 const N_REF = parse(Int, get(ENV, "N_REF", "1000"))
 const NPE_DRAWS = 4000
 root = normpath(joinpath(@__DIR__, ".."))

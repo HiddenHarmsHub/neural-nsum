@@ -24,6 +24,7 @@ using CUDA
 using CairoMakie
 
 const USE_GPU = get(ENV, "USE_GPU", "1") == "1" && CUDA.functional()
+USE_GPU && use_cuda!()   # Flux.gpu is a no-op without this (see use_cuda!)
 const N_TEST = parse(Int, get(ENV, "N_TEST", "500"))
 const SEED = 20261210
 root = normpath(joinpath(@__DIR__, ".."))

@@ -30,6 +30,7 @@ using CairoMakie
 length(ARGS) >= 1 || error("usage: scripts/11_assess.jl <config>")
 ex = load_experiment(ARGS[1])
 const USE_GPU = get(ENV, "USE_GPU", "1") == "1" && CUDA.functional()
+USE_GPU && use_cuda!()   # Flux.gpu is a no-op without this (see use_cuda!)
 a = ex.cfg["assess"]
 OUT = normpath(joinpath(@__DIR__, "..", "results", "assess", ex.name))
 mkpath(OUT)
