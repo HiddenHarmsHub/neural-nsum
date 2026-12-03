@@ -145,9 +145,9 @@ blocks of d (one block per probability level). The estimator returns the
 monotone quantiles on the unbounded scale, in the layout that
 `NeuralEstimators.quantileloss` expects.
 """
-struct SharedQuantileEstimator{N}
+struct SharedQuantileEstimator{N, P <: AbstractVector{Float32}}
     network::N
-    probs::Vector{Float32}
+    probs::P        # a CuArray after gpu(est); quantileloss moves τ to the predictions' device anyway
     d::Int
 end
 Flux.@layer SharedQuantileEstimator trainable=(network,)
