@@ -73,7 +73,7 @@ function _icc_fast(X::AbstractMatrix, gid::Vector{Int}, G::Int, sizes::Vector{In
         @inbounds for gg in 1:G
             ssb += sizes[gg] * (sums[gg] / sizes[gg] - x̄)^2
         end
-        sst = sum(abs2, view(X, :, k) .- x̄)
+        sst = sum(x -> abs2(x - x̄), view(X, :, k))     # same summation order, no temporary
         msb, msw = ssb / (G - 1), (sst - ssb) / (N - G)
         out[k] = (msb - msw) / (msb + (n0 - 1) * msw)
     end

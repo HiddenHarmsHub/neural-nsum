@@ -241,11 +241,14 @@ function make_simulator(model::ARDModel, design::ARDDesign, prior::NSUMPrior;
         Θ = from_unbounded(T, Float64.(U))
         K = size(Θ, 2)
         seeds = rand(rng, UInt64, K)
-        Ys = Vector{Matrix{Int}}(undef, K)
-        Threads.@threads for j in 1:K
-            Ys[j] = simulate(model, Θ[:, j], design; rng = Xoshiro(seeds[j]))
+        # simulate and featurise each data set on the same task, so its counts are garbage at
+        # once and the summaries reuse one scratch matrix per task (less allocation and GC)
+        X = Array{Float32}(undef, K_total(design), design.n, K)
+        S = Matrix{Float32}(undef, summary_dim(ec), K)
+        _foreach_chunk(K, design.n, ec) do j, R
+            _featurise!(X, S, j, simulate(model, Θ[:, j], design; rng = Xoshiro(seeds[j])), ec, R)
         end
-        ard_batch(Ys, ec)
+        ARDBatch(X, S)
     end
 end
 

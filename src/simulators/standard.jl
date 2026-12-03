@@ -29,8 +29,9 @@ function simulate_full(m::StandardNSUM, θ::AbstractVector, η::NamedTuple,
     Y = Matrix{Int}(undef, n, length(p))
     if m.count === :binomial
         d = draw_degrees(rng, μ, σ, n; integer = true)
+        lq = _binom_lq.(p)
         for k in eachindex(p), i in 1:n
-            Y[i, k] = _rbinom(rng, d[i], p[k])
+            Y[i, k] = _rbinom_fast(rng, d[i], p[k], lq[k])
         end
     elseif m.count === :poisson
         d = draw_degrees(rng, μ, σ, n; integer = false)

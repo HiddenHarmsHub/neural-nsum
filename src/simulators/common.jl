@@ -63,3 +63,51 @@ end
 
 @inline _rpois(rng, λ) = λ <= 0 ? 0 : rand(rng, Poisson(λ))
 @inline _rbinom(rng, n, p) = p <= 0 ? 0 : (p >= 1 ? n : rand(rng, Binomial(n, p)))
+
+"""
+    _rbinom_fast(rng, n, p)
+
+A Binomial(n, p) draw with the same distribution as [`_rbinom`](@ref) but a different
+random stream. For min(p, 1 − p)·n < 10, which covers almost every NSUM count, it uses
+sequential inversion (BINV; Kachitvichyanukul & Schmeiser 1988): one uniform, one
+`exp`/`log1p` and about np + 1 multiplications. Distributions rebuilds a sampler on
+every call and is about 3× slower there. Larger means fall back to Distributions.
+
+Used by the binomial simulators of the standard, SBM and clustered models, the hot path of
+training at the ESPHS design. `_rbinom` stays where saved results depend on its exact draws
+(the SeqRecall recall step: the `pc_seqrecall_sub150` test sets that the HMC fits match).
+Checked against the exact pmf in the tests.
+"""
+@inline _rbinom_fast(rng::AbstractRNG, n::Integer, p::Real) = _rbinom_fast(rng, n, p, _binom_lq(p))
+
+"""
+    _binom_lq(p) = log1p(−min(p, 1 − p))
+
+The constant of [`_rbinom_fast`](@ref) for probability p. Simulators that draw many counts
+with the same p compute it once (`_binom_lq.(p)`) and call `_rbinom_fast(rng, n, p, lq)`.
+"""
+@inline _binom_lq(p::Real) = (pp = Float64(p); log1p(-min(pp, 1 - pp)))
+
+@inline function _rbinom_fast(rng::AbstractRNG, n::Integer, p::Real, lq::Float64)
+    (n <= 0 || p <= 0) && return 0
+    p >= 1 && return Int(n)
+    flip = p > 0.5
+    pp = flip ? 1 - Float64(p) : Float64(p)
+    x = if n * pp >= 10
+        rand(rng, Binomial(n, pp))
+    else
+        q = 1 - pp
+        s = pp / q
+        a = (n + 1) * s
+        r = exp(n * lq)                  # P(X = 0) = q^n
+        u = rand(rng)
+        k = 0
+        while u > r && k < n             # rounding can leave u > 0 after the last term
+            u -= r
+            k += 1
+            r *= a / k - s               # P(X = k) / P(X = k − 1)
+        end
+        k
+    end
+    flip ? Int(n) - x : x
+end

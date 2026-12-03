@@ -137,6 +137,7 @@ function simulate_full(m::ClusteredNSUM, θ::AbstractVector, η::NamedTuple,
     n = design.n
     φ = block_prevalences(p, η.π, η.ω)                     # U × K
     p̃ = η.a .* φ .+ (1 - η.a) .* p'
+    lq = _binom_lq.(p̃)
     per_resp = m.block_by === :respondent
 
     # Clusters are processed one at a time, reusing a single permutation,
@@ -168,7 +169,7 @@ function simulate_full(m::ClusteredNSUM, θ::AbstractVector, η::NamedTuple,
         for i in byc[c]
             d[i] = max(1, round(Int, exp(μd + σd * (sρ * η.v[c] + sε * randn(rng)))))
             u = per_resp ? η.unit[i] : η.unit[c]
-            Li = η.λ_loc > 0 ? min(_rbinom(rng, d[i], η.λ_loc), S) : 0
+            Li = η.λ_loc > 0 ? min(_rbinom_fast(rng, d[i], η.λ_loc), S) : 0
             L[i] = Li
             if Li > 0
                 for t in 1:Li                               # partial Fisher–Yates
@@ -189,7 +190,7 @@ function simulate_full(m::ClusteredNSUM, θ::AbstractVector, η::NamedTuple,
             end
             nl = d[i] - Li
             for k in 1:K
-                Y[i, k] += _rbinom(rng, nl, p̃[u, k])
+                Y[i, k] += _rbinom_fast(rng, nl, p̃[u, k], lq[u, k])
             end
         end
     end

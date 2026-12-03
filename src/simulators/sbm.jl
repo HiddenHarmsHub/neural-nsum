@@ -102,8 +102,9 @@ function simulate_full(m::SBMNSUM, θ::AbstractVector, η::NamedTuple,
     b = rand(rng, Categorical(η.π), n)
     d = draw_degrees(rng, μ, σ, n; integer = !pois)
     Y = Matrix{Int}(undef, n, length(p))
+    lq = pois ? p̃ : _binom_lq.(p̃)                  # (unused for Poisson)
     for k in eachindex(p), i in 1:n
-        Y[i, k] = pois ? _rpois(rng, d[i] * p̃[b[i], k]) : _rbinom(rng, d[i], p̃[b[i], k])
+        Y[i, k] = pois ? _rpois(rng, d[i] * p̃[b[i], k]) : _rbinom_fast(rng, d[i], p̃[b[i], k], lq[b[i], k])
     end
     Y, (; d, b, p̃)
 end

@@ -457,6 +457,42 @@ end
 end
 
 
+@testset "fast binomial sampler matches the exact pmf" begin
+    rng = Xoshiro(2024)
+    N = 100_000
+    for (n, p) in [(1, 0.3), (40, 0.02), (300, 0.01), (2000, 0.004), (25, 0.39), (12, 0.83), (900, 0.9995), (3000, 0.05)]
+        x = [NeuralNSUM._rbinom_fast(rng, n, p) for _ in 1:N]
+        @test all(0 .<= x .<= n)
+        dist = Binomial(n, p)
+        lo, hi = Int(quantile(dist, 1e-6)), Int(quantile(dist, 1 - 1e-6))
+        e = pdf.(dist, lo:hi) .* N
+        o = [count(==(k), x) for k in lo:hi]
+        keep = e .>= 5                        # χ² goodness of fit over the well-populated cells
+        chi = sum((o[keep] .- e[keep]) .^ 2 ./ e[keep])
+        @test ccdf(Chisq(count(keep) - 1), chi) > 1e-4
+    end
+    @test NeuralNSUM._rbinom_fast(rng, 0, 0.3) == 0
+    @test NeuralNSUM._rbinom_fast(rng, 7, 0.0) == 0
+    @test NeuralNSUM._rbinom_fast(rng, 7, 1.0) == 7
+end
+
+@testset "fused simulation and features agree with simulate + ard_batch" begin
+    for (m, d) in [(StandardNSUM(), toy_design(n = 80, cluster_size = 10)),
+                   (ClusteredNSUM(), toy_design(n = 80, cluster_size = 10))]
+        prior = default_sim_prior()
+        rng = Xoshiro(3)
+        U = make_sampler(prior; rng)(9)
+        seeds_rng = copy(rng)
+        b = make_simulator(m, d, prior; rng)(U)
+        Θ = NeuralNSUM.from_unbounded(NeuralNSUM.BoundedTransform(prior), Float64.(U))
+        seeds = rand(seeds_rng, UInt64, 9)
+        Ys = [simulate(m, Θ[:, j], d; rng = Xoshiro(seeds[j])) for j in 1:9]
+        b0 = ard_batch(Ys, NeuralNSUM.ExpertConfig(d))
+        @test b.X == b0.X && b.S == b0.S
+        @test b.X == log1p.(Float32.(permutedims(cat(Ys...; dims = 3), (2, 1, 3))))
+    end
+end
+
 @testset "SeqRecall exact likelihood: recursion and simulator agree" begin
     n = 200_000
     pk = [0.02, 0.1, 0.4]

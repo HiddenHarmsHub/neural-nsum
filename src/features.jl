@@ -56,6 +56,15 @@ function expert_names(c::ExpertConfig)
 end
 summary_dim(c::ExpertConfig) = length(expert_names(c))
 
+# Counts are small non-negative integers, so their logs come from tables (the
+# simulation hot path at the ESPHS design). `_log1p_count` is bit-identical to
+# log1p(Float32(y)); `_log_half(y)` is log(y + 0.5).
+const _LOG_TABLE_N = 4096
+const _LOG1P_F32 = Float32[log1p(Float32(y)) for y in 0:(_LOG_TABLE_N - 1)]
+const _LOG_HALF = [log(y + 0.5) for y in 0:(_LOG_TABLE_N - 1)]
+@inline _log1p_count(y::Integer) = 0 <= y < _LOG_TABLE_N ? @inbounds(_LOG1P_F32[y + 1]) : log1p(Float32(y))
+@inline _log_half(y::Integer) = 0 <= y < _LOG_TABLE_N ? @inbounds(_LOG_HALF[y + 1]) : log(y + 0.5)
+
 """
     expert_summaries(c::ExpertConfig, Y) -> Vector{Float32}
 
@@ -63,8 +72,10 @@ Set-level summaries of one data set `Y` (n × (K′+K)), in the order of
 [`expert_names`](@ref). Ratios are smoothed, so every entry is finite for any
 data set, including all-zero columns.
 """
-function expert_summaries(c::ExpertConfig, Y::AbstractMatrix{<:Integer})
+function expert_summaries(c::ExpertConfig, Y::AbstractMatrix{<:Integer};
+                          R::Matrix{Float64} = Matrix{Float64}(undef, size(Y, 1), c.Kk))
     n, K = size(Y)
+    size(R) == (n, c.Kk) || error("scratch R must be n × K_known")
     Kk, Kh = c.Kk, c.Kh
     Yk = view(Y, :, 1:Kk)
     P = sum(c.p_known)
@@ -91,10 +102,23 @@ function expert_summaries(c::ExpertConfig, Y::AbstractMatrix{<:Integer})
     slope = cov(lp, lm) / var(lp)
     # residuals against the leave-one-out Killworth degree
     tot = vec(sum(Yk; dims = 2))
-    R = Matrix{Float64}(undef, n, Kk)
-    @inbounds for k in 1:Kk, i in 1:n
-        dloo = (tot[i] - Yk[i, k]) / (P - c.p_known[k])
-        R[i, k] = log((Yk[i, k] + 0.5) / (dloo * c.p_known[k] + 0.5))
+    # R (n × Kk, scratch: every entry is overwritten) holds them
+    # The log term depends on (k, m = tot_i − y_ik) only, and m takes few distinct values, so
+    # it is cached per k (NaN = not yet computed); same expression, so identical values.
+    mmax = maximum(tot)
+    cache = (mmax <= 1_000_000 && all(>=(0), Yk)) ? Vector{Float64}(undef, mmax + 1) : nothing
+    @inbounds for k in 1:Kk
+        isnothing(cache) || fill!(cache, NaN)
+        for i in 1:n
+            m = tot[i] - Yk[i, k]
+            lt = isnothing(cache) ? NaN : cache[m + 1]
+            if isnan(lt)
+                dloo = m / (P - c.p_known[k])
+                lt = log(dloo * c.p_known[k] + 0.5)
+                isnothing(cache) || (cache[m + 1] = lt)
+            end
+            R[i, k] = _log_half(Yk[i, k]) - lt
+        end
     end
     # correlation without copying R: standardise its columns in place (constant
     # columns become 0 and get unit self-correlation), then C = RᵀR/(n − 1).
@@ -164,15 +188,41 @@ function ard_batch(Ys::AbstractVector{<:AbstractMatrix{<:Integer}}, c::ExpertCon
     n, K = size(Ys[1])
     X = Array{Float32}(undef, K, n, B)
     S = Matrix{Float32}(undef, summary_dim(c), B)
-    Threads.@threads for b in 1:B
+    _foreach_chunk(B, n, c) do b, R
         Y = Ys[b]
         size(Y) == (n, K) || error("all data sets in a batch must have the same design")
-        @inbounds for i in 1:n, k in 1:K
-            X[k, i, b] = log1p(Float32(Y[i, k]))
-        end
-        S[:, b] .= expert_summaries(c, Y)
+        _featurise!(X, S, b, Y, c, R)
     end
     ARDBatch(X, S)
 end
+
+# Write data set `Y` into slot b of a batch: log1p counts into X[:, :, b], summaries into S[:, b].
+function _featurise!(X::Array{Float32, 3}, S::Matrix{Float32}, b::Int, Y::AbstractMatrix{<:Integer},
+                     c::ExpertConfig, R::Matrix{Float64})
+    n, K = size(Y)
+    (K, n) == (size(X, 1), size(X, 2)) || error("data set is $n × $K; the batch expects $(size(X, 2)) × $(size(X, 1))")
+    @inbounds for i in 1:n, k in 1:K
+        X[k, i, b] = _log1p_count(Y[i, k])
+    end
+    S[:, b] .= expert_summaries(c, Y; R)
+    nothing
+end
+
+# Run f(b, R) for b in 1:B on parallel tasks, one per chunk of indices, each with its own
+# n × K_known scratch matrix R for the summaries (so a batch allocates it once per task, not
+# once per data set). Results do not depend on the chunking.
+function _foreach_chunk(f, B::Int, n::Int, c::ExpertConfig)
+    nchunks = min(B, Threads.nthreads())
+    @sync for r in Iterators.partition(1:B, cld(B, nchunks))
+        Threads.@spawn begin
+            R = Matrix{Float64}(undef, n, c.Kk)
+            for b in r
+                f(b, R)
+            end
+        end
+    end
+    nothing
+end
+
 ard_batch(datas::AbstractVector{<:ARDData}) = ard_batch([d.Y for d in datas], ExpertConfig(datas[1].design))
 ard_batch(data::ARDData) = ard_batch([data])
