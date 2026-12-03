@@ -46,6 +46,14 @@ CPU_OPTS="-A <account> -p <cpu-partition>" slurm/submit.sh pc_standard_sub500 --
 That is practical for the positive controls and the sweep (n ≤ 500: about 3–11 h per member).
 At the full ESPHS design (n = 2406) it is more than 2 days per member, so use the GPU there.
 
+`--cpu-assess` trains on the GPU but runs the assessment on a CPU node (`assess_cpu.sbatch`, with
+`CPU_OPTS`). The assessment takes minutes on CPUs (3 min for the n ≤ 500 positive controls), so it
+need not queue for a GPU. `GPU_OPTS` then applies to training only:
+
+```bash
+GPU_OPTS="--time=12:00:00" slurm/submit.sh seqrecall_esphs --cpu-assess
+```
+
 Or step by step:
 
 | job | resources | what it does |
