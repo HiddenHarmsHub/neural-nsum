@@ -63,6 +63,7 @@ Or step by step:
 | `assess.sbatch <config>` | 1 GPU + 16 CPUs, ≤ 4 h | G2 diagnostics, plus the HMC comparison if HMC output exists |
 | `train_cpu.sbatch <config>` | array 1–5, 32 CPUs each, ≤ 72 h | as `train.sbatch`, without a GPU |
 | `assess_cpu.sbatch <config>` | 32 CPUs, ≤ 12 h | as `assess.sbatch`, without a GPU |
+| `analysis_cpu.sbatch <script.jl> [config ...]` | 32 CPUs, ≤ 12 h | as `analysis.sbatch` (section 5), without a GPU |
 
 Resubmit a single failed member with `sbatch --array=<m> slurm/train.sbatch <config>` (or `train_cpu.sbatch`).
 
@@ -143,7 +144,13 @@ sbatch -A <account> -p <gpu-partition> slurm/analysis.sbatch scripts/20_rwanda.j
 sbatch -A <account> -p <gpu-partition> slurm/analysis.sbatch scripts/21_misspec.jl    # misspecification matrix
 ```
 
-Both default to the five ladder configs and skip any that are not trained yet.
+Both default to the five ladder configs and skip any that are not trained yet. They are mostly
+simulation plus light inference, so they also run well on a CPU node, without queueing for a GPU:
+
+```bash
+sbatch slurm/analysis_cpu.sbatch scripts/20_rwanda.jl      # 32 CPUs, USE_GPU=0, ≤ 12 h
+sbatch slurm/analysis_cpu.sbatch scripts/21_misspec.jl
+```
 
 ## Suggested order
 
