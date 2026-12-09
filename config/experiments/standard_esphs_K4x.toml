@@ -1,0 +1,51 @@
+# Standard binomial NSUM at the ESPHS design, with 4× the simulation budget per epoch (K = 200000
+# for the NBE and NPE). standard_esphs over-covered at K = 50000; pc_sweep_M_K4x was the closest to
+# HMC in the network sweep. Otherwise identical to standard_esphs.toml.
+name = "standard_esphs_K4x"
+
+[model]
+type = "StandardNSUM"
+
+
+[design]
+type = "esphs"
+
+[prior]
+type = "esphs_sim_prior"
+
+[network]
+nested = true          # nested DeepSet: respondents -> clusters -> survey
+weighted = false       # simulators ignore design weights; see src/estimators.jl
+width = 128
+depth = 2
+h1 = 64
+h2 = 64
+summary_dim = 64
+
+[nbe]
+seed = 1000            # member m uses seed + m (initialisation) and seed + 1000m (simulation)
+K = 200000             # data sets per epoch (4× standard_esphs), simulated just in time
+K_val = 2000
+epochs = 100           # cosine-annealed learning rate over this many epochs
+batchsize = 64
+stopping_epochs = 10
+learning_rate = 5e-4
+
+[npe]
+enabled = true
+seed = 2000
+dstar = 10
+num_coupling_layers = 6
+K = 200000             # 4× standard_esphs
+K_val = 2000
+epochs = 60
+batchsize = 64
+stopping_epochs = 10
+learning_rate = 5e-4
+
+[assess]
+seed = 777             # test set: fixed across members, machines and methods
+N_test = 1000
+npe_draws = 1000
+members = 5
+N_hmc = 200            # first N_hmc test sets fitted by the likelihood baselines (scripts/12_hmc.jl <config> <task> <ntasks> <method>)
