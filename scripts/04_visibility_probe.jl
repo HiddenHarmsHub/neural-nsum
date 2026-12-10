@@ -155,10 +155,8 @@ println("Cluster bootstrap, $NBOOT replicates per version…")
 res = [run(v) for v in (:meal, :standard)]
 est = vcat(first.(res)...)
 aux = vcat(last.(res)...)
-cfg = Dict(:nboot => NBOOT, :sex_ratio => SEX_RATIO, :weights => "qweight", :anchor => "woman.smoke (q205) vs probe smoker",
-           :names_male => join(MALE_NAMES, ","), :names_female => join(FEMALE_NAMES, ","))
-write_results(joinpath(OUT, "h_estimates.csv"), est; seed = SEED, config = cfg)
-write_results(joinpath(OUT, "h_auxiliary.csv"), aux; seed = SEED, config = cfg)
+write_results(joinpath(OUT, "h_estimates.csv"), est)
+write_results(joinpath(OUT, "h_auxiliary.csv"), aux)
 
 # ---- residual scatter of known populations about the reporting curve (s_τ) ------
 data_meal, _ = load_esphs_dhs(version = :meal)
@@ -195,7 +193,7 @@ pooled_mean = sum(pool.prior_mean ./ pool.prior_sd .^ 2) / sum(1 ./ pool.prior_s
 pooled_sd = sqrt(1 / sum(1 ./ pool.prior_sd .^ 2) + var(pool.prior_mean))   # between-population spread added
 prior.alt_pooled_mean .= pooled_mean
 prior.alt_pooled_sd .= sqrt(pooled_sd^2 + s_tau^2 + 0.5^2)   # + 0.5 for borrowing across populations
-write_results(joinpath(OUT, "h_prior.csv"), prior; seed = SEED, config = merge(cfg, Dict(:s_tau => s_tau)))
+write_results(joinpath(OUT, "h_prior.csv"), prior)
 
 # ---- figure ---------------------------------------------------------------------
 const BLUE, ORANGE, GRAY, INK, INK2 = colorant"#257de0", colorant"#f47230", colorant"#9c9c9c", colorant"#191919", colorant"#666666"

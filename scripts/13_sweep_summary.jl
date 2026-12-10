@@ -57,7 +57,7 @@ end
 isempty(rows) && error("nothing to summarise")
 df = DataFrame(rows)
 sort!(df, [:K, :params])
-write_results(joinpath(OUT, "pc_sweep.csv"), df; config = Dict(:configs => join(configs, ",")))
+write_results(joinpath(OUT, "pc_sweep.csv"), df)
 
 # noise yardstick: spread of member test losses in the 5-member positive control
 noise = NaN

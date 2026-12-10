@@ -301,7 +301,7 @@ end
 @testset "clustered and sequential recall: reproducibility" begin
     d = toy_design(n = 200, cluster_size = 20)
     θ = [5.5, 0.6, log(0.02), log(0.005), log(0.001)]
-    for m in (ClusteredNSUM(), ClusteredNSUM(community = :latent), SeqRecallNSUM())
+    for m in (ClusteredNSUM(), ClusteredNSUM(community = :latent), SeqRecallNSUM(), SeqRecallNSUM(community = :latent))
         @test simulate(m, θ, d; rng = Xoshiro(9)) == simulate(m, θ, d; rng = Xoshiro(9))
     end
 end
@@ -498,10 +498,59 @@ end
     @test size(simulate(SeqRecallNSUM(fast_binomial = true), θ, d; rng = Xoshiro(1))) == (60, K_total(d))
 end
 
+@testset "SeqRecall with latent communities: nesting, estimand, signatures" begin
+    d = toy_design(n = 4000, p_known = collect(range(0.002, 0.03; length = 10)), K_hidden = 2, cluster_size = 20)
+    θ = [4.5, 0.5, log(0.01), log(0.002)]
+    vis0 = (ψ_dist = Dirac(0.0), sτ_dist = Dirac(0.0))
+    @test model_name(SeqRecallNSUM(community = :latent)) == "seqrecall_latent"
+    @test model_name(SeqRecallNSUM()) == "seqrecall"
+    @test_throws ErrorException sample_nuisance(SeqRecallNSUM(community = :blocks), d, Xoshiro(1))
+    # :none draws no community nuisances: the rng ends in the same state as before they existed
+    r1 = Xoshiro(2); r2 = Xoshiro(2)
+    η0 = sample_nuisance(SeqRecallNSUM(), d, r1)
+    @test !haskey(η0, :ω) && rand(r1) == (NeuralNSUM._seqrecall_nuisance(SeqRecallNSUM(), d, r2); rand(r2))
+    # nesting: a = 0 and ρ_d = 0 give exactly the model without communities (same η, same stream)
+    mc = SeqRecallNSUM(; community = :latent, a_dist = Dirac(0.0), ρd_dist = Dirac(0.0), fast_binomial = true)
+    ηc = sample_nuisance(mc, d, Xoshiro(3))
+    Yc, latc = simulate_full(mc, θ, ηc, d, Xoshiro(4))
+    Yn, latn = simulate_full(SeqRecallNSUM(fast_binomial = true), θ, ηc, d, Xoshiro(4))
+    @test Yc == Yn && latc.d == latn.d && all(==(1.0), latc.r)
+    # estimand: the exposure multipliers average to 1 over respondents, so E[x_ik] = E[d] p_k τ_k,
+    # and log d stays N(μ_d, σ_d²) marginally with a cluster-level degree effect
+    m = SeqRecallNSUM(; community = :latent, a_dist = Dirac(0.9), ℓ_dist = Dirac(0.5), ρd_dist = Dirac(0.25), vis0...)
+    η = sample_nuisance(m, d, Xoshiro(5))
+    _, lat = simulate_full(m, θ, η, d, Xoshiro(6))
+    @test vec(sum(η.π .* lat.r; dims = 1)) ≈ ones(K_total(d)) atol = 1e-8
+    @test std(lat.r[:, 1]) > 0.3                                  # real community structure
+    lds = Float64[]; ratio = zeros(K_total(d))
+    for s in 1:40
+        ηs = sample_nuisance(m, d, Xoshiro(100 + s))
+        _, ls = simulate_full(m, θ, ηs, d, Xoshiro(200 + s))
+        append!(lds, log.(ls.d))
+        ratio .+= vec(mean(ls.x; dims = 1)) ./ (exp(θ[1] + θ[2]^2 / 2) .* vcat(d.p_known, exp.(θ[3:end]))) ./ 40
+    end
+    @test mean(lds) ≈ θ[1] atol = 0.03
+    @test std(lds) ≈ θ[2] atol = 0.03
+    @test ratio ≈ ones(K_total(d)) rtol = 0.08
+    # signatures: shared community exposure produces a residual ICC and cross-population
+    # correlation structure that the model without communities does not
+    pooled(data) = (t = cluster_icc(data; nperm = 9, rng = Xoshiro(1)); t.icc[t.item .== "pooled_mean"][1])
+    en = (α0_dist = Dirac(Inf), sα_dist = Dirac(0.0), κ_dist = Dirac(0.0), γ_dist = Dirac(0.0), sI_dist = Dirac(0.0),
+          mq_dist = Dirac(0.7), κq_dist = Dirac(20.0), vis0...)
+    with = simulate_data(SeqRecallNSUM(; en..., community = :latent, a_dist = Dirac(0.9), ℓ_dist = Dirac(0.5)), θ, d; rng = Xoshiro(7))
+    without = simulate_data(SeqRecallNSUM(; en...), θ, d; rng = Xoshiro(8))
+    @test pooled(with) > 0.03 > abs(pooled(without))
+    @test signature_statistics(with).sd_offdiag_cor > 1.5 * signature_statistics(without).sd_offdiag_cor
+    # config: community and the visibility scatter bound
+    mm = NeuralNSUM.model_from_config(Dict("type" => "SeqRecallNSUM", "community" => "latent", "stau_max" => 1.5))
+    @test mm.community === :latent && mm.sτ_dist == Uniform(0.0, 1.5)
+end
+
 @testset "fused simulation and features agree with simulate + ard_batch" begin
     for (m, d) in [(StandardNSUM(), toy_design(n = 80, cluster_size = 10)),
                    (ClusteredNSUM(), toy_design(n = 80, cluster_size = 10)),
-                   (SeqRecallNSUM(fast_binomial = true), toy_design(n = 80, cluster_size = 10))]
+                   (SeqRecallNSUM(fast_binomial = true), toy_design(n = 80, cluster_size = 10)),
+                   (SeqRecallNSUM(fast_binomial = true, community = :latent), toy_design(n = 80, cluster_size = 10))]
         prior = default_sim_prior()
         rng = Xoshiro(3)
         U = make_sampler(prior; rng)(9)

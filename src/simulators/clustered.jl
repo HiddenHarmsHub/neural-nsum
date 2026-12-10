@@ -89,6 +89,34 @@ function _check(m::ClusteredNSUM)
         error("block_by = :respondent needs community = :blocks")
 end
 
+"""
+    latent_community(rng, design, τ_dist, σμ_dist; known_structure = true) -> (; π, ω, τ, σμ, z, μ)
+
+The latent-space community geometry of `ClusteredNSUM(community = :latent)`, also used by
+`SeqRecallNSUM(community = :latent)`. Clusters sit at z_c ~ N(0, I₂) and populations at
+μ_k ~ N(0, σ_μ² I₂). ω_ck ∝ π_c exp(−‖z_c − μ_k‖² / 2τ²) is population k's share across
+clusters (each column sums to 1), with π_c = m_c / n the cluster weights. So
+φ_ck = p_k ω_ck / π_c (see [`block_prevalences`](@ref)) averages to p_k over respondents.
+With `known_structure = false` only the hidden populations get a centre; the known ones are
+spread evenly (ω_ck = π_c).
+"""
+function latent_community(rng::AbstractRNG, design::ARDDesign, τ_dist::UnivariateDistribution,
+                          σμ_dist::UnivariateDistribution; known_structure::Bool = true)
+    sizes = _design_consts(design).sizes
+    C = length(sizes)
+    Kk, Kh = K_known(design), K_hidden(design)
+    τ = rand(rng, τ_dist); σμ = rand(rng, σμ_dist)
+    z = randn(rng, C, 2)
+    μ = σμ .* randn(rng, known_structure ? Kk + Kh : Kh, 2)
+    π = sizes ./ design.n
+    Kern = [exp(-((z[c, 1] - μ[k, 1])^2 + (z[c, 2] - μ[k, 2])^2) / (2τ^2))
+            for c in 1:C, k in axes(μ, 1)]
+    ωc = π .* Kern
+    ωc ./= sum(ωc; dims = 1)
+    ω = known_structure ? ωc : hcat(repeat(π, 1, Kk), ωc)
+    (; π, ω, τ, σμ, z, μ)
+end
+
 function sample_nuisance(m::ClusteredNSUM, design::ARDDesign, rng::AbstractRNG)
     _check(m)
     dc = _design_consts(design); cid, sizes = dc.cid, dc.sizes   # shared, read-only
@@ -110,15 +138,7 @@ function sample_nuisance(m::ClusteredNSUM, design::ARDDesign, rng::AbstractRNG)
                                          rand(rng, Categorical(π), design.n)
         return (; a, λ_loc, S̄, ρ_d, S, v, π, ω = hcat(ωk, ωh), unit)
     elseif m.community === :latent
-        τ = rand(rng, m.τ_dist); σμ = rand(rng, m.σμ_dist)
-        z = randn(rng, C, 2)
-        μ = σμ .* randn(rng, m.known_structure ? Kk + Kh : Kh, 2)
-        π = sizes ./ design.n
-        Kern = [exp(-((z[c, 1] - μ[k, 1])^2 + (z[c, 2] - μ[k, 2])^2) / (2τ^2))
-                for c in 1:C, k in axes(μ, 1)]
-        ωc = π .* Kern
-        ωc ./= sum(ωc; dims = 1)
-        ω = m.known_structure ? ωc : hcat(repeat(π, 1, Kk), ωc)
+        (; π, ω, τ, σμ, z, μ) = latent_community(rng, design, m.τ_dist, m.σμ_dist; known_structure = m.known_structure)
         return (; a, λ_loc, S̄, ρ_d, S, v, π, ω, unit = collect(1:C), τ, σμ, z, μ)
     else
         return (; a, λ_loc, S̄, ρ_d, S, v, π = [1.0], ω = ones(1, Kk + Kh), unit = ones(Int, C))

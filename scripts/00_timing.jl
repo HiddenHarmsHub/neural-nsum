@@ -20,4 +20,4 @@ for (dname, design, prior) in designs, m in models
                  datasets_per_hour_threaded = round(Int, 3600 / (t / 256)), threads = Threads.nthreads()))
 end
 df = DataFrame(rows); show(df; allrows = true); println()
-write_results(joinpath(@__DIR__, "..", "results", "timing", "simulation_timing.csv"), df; seed = 1)
+write_results(joinpath(@__DIR__, "..", "results", "timing", "simulation_timing.csv"), df)

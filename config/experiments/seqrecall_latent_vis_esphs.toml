@@ -1,0 +1,56 @@
+# Combined model (top of both ladders): sequential recall reporting on top of the clustered
+# latent-space community exposure, with the empirical hidden-visibility prior h_k
+# (results/visibility/h_prior.csv). The main model for the ESPHS estimates; see SeqRecallNSUM
+# and results/prior_predictive/summary.md. With a vector h_k the hidden populations get no
+# s_τ scatter, so widening s_τ only affects the known items, where the data identify it.
+name = "seqrecall_latent_vis_esphs"
+
+[model]
+type = "SeqRecallNSUM"
+community = "latent"   # clustered latent-space community exposure
+stau_max = 1.5         # visibility scatter s_τ ~ U(0, 1.5)
+fast_binomial = true   # faster recall draws (same distribution, new stream); see SeqRecallNSUM
+hidden_shift = "visibility_prior"
+
+[design]
+type = "esphs"
+
+[prior]
+type = "esphs_sim_prior"
+
+[network]
+nested = true          # nested DeepSet: respondents -> clusters -> survey
+weighted = false       # simulators ignore design weights; see src/estimators.jl
+width = 128
+depth = 2
+h1 = 64
+h2 = 64
+summary_dim = 64
+
+[nbe]
+seed = 1000            # member m uses seed + m (initialisation) and seed + 1000m (simulation)
+K = 50000              # data sets per epoch, simulated just in time
+K_val = 2000
+epochs = 100           # cosine-annealed learning rate over this many epochs
+batchsize = 64
+stopping_epochs = 10
+learning_rate = 5e-4
+
+[npe]
+enabled = true
+seed = 2000
+dstar = 10
+num_coupling_layers = 6
+K = 50000
+K_val = 2000
+epochs = 60
+batchsize = 64
+stopping_epochs = 10
+learning_rate = 5e-4
+
+[assess]
+seed = 777             # test set: fixed across members, machines and methods
+N_test = 1000
+npe_draws = 1000
+members = 5
+N_hmc = 200            # first N_hmc test sets fitted by the likelihood baselines (scripts/12_hmc.jl <config> <task> <ntasks> <method>)

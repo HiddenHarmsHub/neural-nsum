@@ -11,7 +11,6 @@
 #   other_items.csv          zero and heaping rates for the hidden and non-known items
 #   signatures.png           six-panel figure
 #   summary.md               human-readable report with the G1 verdicts
-# Each CSV has a .meta.toml sidecar (commit, seed, config).
 
 using NeuralNSUM, Random, Statistics, DataFrames, CSV, Printf, LinearAlgebra
 using CairoMakie
@@ -22,8 +21,6 @@ const NBOOT = parse(Int, get(ENV, "NBOOT", "1999"))
 const NSIM  = parse(Int, get(ENV, "NSIM", "500"))
 const OUT   = joinpath(@__DIR__, "..", "results", "signatures")
 mkpath(OUT)
-cfg = Dict(:nperm => NPERM, :nboot => NBOOT, :nsim => NSIM, :missing => "drop", :topcode => "none",
-           :weights => "unweighted")
 rng = Xoshiro(SEED)
 
 data, survey = load_esphs()                    # no top-coding: heaping needs the raw values
@@ -37,7 +34,7 @@ println("ESPHS: n = $(d.n), clusters = $(nclusters(d)), K′ = $Kk, K = $(K_hidd
 # ---- 1. cluster ICC --------------------------------------------------------
 println("Cluster ICC ($NPERM permutations)…")
 icc = cluster_icc(data; nperm = NPERM, rng)
-write_results(joinpath(OUT, "cluster_icc.csv"), icc; seed = SEED, config = cfg)
+write_results(joinpath(OUT, "cluster_icc.csv"), icc)
 
 # ---- 2. scalar statistics vs plug-in nulls ---------------------------------
 obs = signature_statistics(data; is_name)
@@ -59,7 +56,7 @@ for s in keys(obs)
     push!(rows, r)
 end
 tests = DataFrame(rows)
-write_results(joinpath(OUT, "signature_tests.csv"), tests; seed = SEED, config = cfg)
+write_results(joinpath(OUT, "signature_tests.csv"), tests)
 
 # ---- 3. per-item tables ----------------------------------------------------
 items, posfits = position_effects(data; is_name)
@@ -68,18 +65,17 @@ items.mean_report = vec(mean(known_block(data); dims = 1))
 items.concavity_resid = conc.resid
 items.icc = icc.icc[1:Kk]
 items.icc_p_within_region = icc.p_within_region[1:Kk]
-write_results(joinpath(OUT, "items.csv"), items; seed = SEED, config = cfg)
+write_results(joinpath(OUT, "items.csv"), items)
 
 C = residual_correlation(data)
 write_results(joinpath(OUT, "residual_correlation.csv"),
-              DataFrame(C, Symbol.(d.known_names)); seed = SEED, config = cfg)
+              DataFrame(C, Symbol.(d.known_names)))
 
 hp = heaping_profile(data)
 null_hist = mean(reduce(hcat, [heaping_profile(NeuralNSUM._simulate_null(rng, fit_null_model(data; kind = :negbin), d)[:, 1:Kk]).hist
                                 for _ in 1:100]); dims = 2) |> vec
 write_results(joinpath(OUT, "heaping_hist.csv"),
-              DataFrame(value = 0:(length(hp.hist) - 1), observed = hp.hist, negbin_null_mean = null_hist);
-              seed = SEED, config = cfg)
+              DataFrame(value = 0:(length(hp.hist) - 1), observed = hp.hist, negbin_null_mean = null_hist))
 
 # hidden and non-known ARD items, for context (no residuals: sizes unknown)
 other = vcat(NeuralNSUM.ESPHS_OTHER_ITEMS, ESPHS_HIDDEN)
@@ -89,7 +85,7 @@ other_df = DataFrame(map(other) do c
     (item = c, qnum = NeuralNSUM.ESPHS_QNUM[c], mean = mean(v), zero_rate = mean(v .== 0),
      heap5_share_ge5 = isempty(w) ? NaN : mean(w .% 5 .== 0), n_ge5 = length(w))
 end)
-write_results(joinpath(OUT, "other_items.csv"), other_df; seed = SEED, config = cfg)
+write_results(joinpath(OUT, "other_items.csv"), other_df)
 
 # ---- 4. figure -------------------------------------------------------------
 const BLUE, ORANGE, GRAY, INK, INK2 = colorant"#257de0", colorant"#f47230", colorant"#9c9c9c", colorant"#191919", colorant"#666666"

@@ -121,5 +121,4 @@ df = DataFrame(rows)
 zmax = maximum(abs, vcat(df.z_mean, df.z_u2))
 println(@sprintf("max |z| over %d tests: %.2f  →  %s", 2ng, zmax, zmax > 4 ? "FAIL" : "pass"))
 mkpath(joinpath(@__DIR__, "..", "results", "validation"))
-write_results(joinpath(@__DIR__, "..", "results", "validation", "geweke_seqrecall.csv"), df; seed = SEED,
-              config = Dict(:n => design.n, :iterations => ITERS, :burn => BURN, :chains => 4, :zmax => zmax))
+write_results(joinpath(@__DIR__, "..", "results", "validation", "geweke_seqrecall.csv"), df)

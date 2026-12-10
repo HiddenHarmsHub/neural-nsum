@@ -65,6 +65,23 @@
 # respondent's other items, so a respondent-level or cluster-level reporting
 # multiplier cancels out of them and cannot produce a residual ICC.
 #
+# Community exposure (`community = :latent`; added after the second prior predictive check,
+# 2026-12-09). Neither ladder alone reproduces ESPHS: the clustered models miss concavity,
+# heaping, overdispersion and the position slopes, and SeqRecall misses the cross-population
+# correlation structure (2nd/3rd residual eigenvalues). The combined model, the top of both
+# ladders, takes the true counts from the clustered model's latent-space community geometry:
+#   x_ik ~ Poisson(d_i p_k τ_k r_ck),  r_ck = p̃_ck / p_k,  p̃_ck = a φ_ck + (1 − a) p_k
+#   log d_i = μ_d + σ_d (√ρ_d u_c + √(1 − ρ_d) ε_i),  u_c, ε_i ~ N(0, 1)
+# where φ_ck is cluster c's prevalence of k from `latent_community` (clusters at z_c,
+# populations at μ_k, kernel width ℓ), so Σ_c (m_c/n) r_ck = 1 and E[x_ik] = E[d] p_k τ_k as
+# without communities; log d_i stays N(μ_d, σ_d²) marginally. Respondents in a cluster share
+# r_ck, which gives the residual ICC; r comes from a 2-D latent space, so nearby populations
+# vary together across clusters, which gives the low-rank residual correlation structure.
+# The clustered model's local pool of shared alters is left out: shared rates are enough to
+# reach the ESPHS signatures and are much cheaper to simulate. The hidden populations take
+# part in the geometry, so their community exposure, like their visibility, is partly prior.
+# Nesting: a = 0 and ρ_d = 0 give exactly `community = :none` (unit-tested).
+#
 # Nesting. ψ = s_τ = h = 0 gives τ ≡ 1. Then α₀ → ∞ with s_α = 0 and s_I = 0 means
 # always enumerate: y ~ Poisson(d q p),
 # which is `RecallSubsetNSUM`. Adding q ≡ 1 gives standard Poisson NSUM.
@@ -103,6 +120,19 @@ Every keyword is the prior of one nuisance parameter, drawn once per data set:
 | `sτ_dist` | per-population visibility scatter | U(0, 1) | 0 |
 | `hidden_shift_dist` | extra log-visibility of the hidden populations: one distribution (shared h) or a vector (h_k; then no hidden s_τ scatter). See `visibility_prior()` | Dirac(0) | 0 |
 
+`community = :latent` adds the clustered latent-space community exposure (see the file
+header); `:none` (the default) leaves it out and draws none of its nuisance values, so the
+random stream is the same as before it existed. Its priors:
+
+| keyword | parameter | default prior | nesting value |
+|---|---|---|---|
+| `a_dist` | share of ties that follow the community structure | U(0, 0.9) | 0 |
+| `ℓ_dist` | kernel width of the latent space | U(0.3, 2) | ∞ |
+| `σμ_dist` | spread of the population centres | U(0.5, 2) | — |
+| `ρd_dist` | share of log-degree variance at the cluster level | U(0, 0.25) | 0 |
+
+These are `ClusteredNSUM`'s defaults (its `τ_dist` is `ℓ_dist` here).
+
 `t5`, `t10` are the heaping thresholds (fixed). The defaults are 5 and 10.
 
 `fast_binomial = true` draws the recall step y | x with [`_rbinom_fast`](@ref) instead of
@@ -133,10 +163,29 @@ Base.@kwdef struct SeqRecallNSUM <: ARDModel
     t5::Float64 = 5.0
     t10::Float64 = 10.0
     fast_binomial::Bool = false
+    community::Symbol = :none
+    a_dist::UnivariateDistribution = Uniform(0.0, 0.9)
+    ℓ_dist::UnivariateDistribution = Uniform(0.3, 2.0)
+    σμ_dist::UnivariateDistribution = Uniform(0.5, 2.0)
+    ρd_dist::UnivariateDistribution = Uniform(0.0, 0.25)
 end
-model_name(::SeqRecallNSUM) = "seqrecall"
+model_name(m::SeqRecallNSUM) = m.community === :none ? "seqrecall" : "seqrecall_" * String(m.community)
+
+_check(m::SeqRecallNSUM) =
+    m.community in (:none, :latent) || error("SeqRecallNSUM: community must be :none or :latent")
 
 function sample_nuisance(m::SeqRecallNSUM, design::ARDDesign, rng::AbstractRNG)
+    _check(m)
+    η = _seqrecall_nuisance(m, design, rng)
+    m.community === :none && return η
+    # drawn after the response nuisances, so those keep their values for a given rng
+    a = rand(rng, m.a_dist); ρ_d = rand(rng, m.ρd_dist)
+    (; π, ω, τ, σμ, z, μ) = latent_community(rng, design, m.ℓ_dist, m.σμ_dist)
+    u = randn(rng, length(π))
+    merge(η, (; a, ρ_d, u, π, ω, ℓ = τ, σμ, z, μ))
+end
+
+function _seqrecall_nuisance(m::SeqRecallNSUM, design::ARDDesign, rng::AbstractRNG)
     sizes = _design_consts(design).sizes
     C = length(sizes)
     (; mq = rand(rng, m.mq_dist), κq = rand(rng, m.κq_dist),
@@ -192,10 +241,14 @@ end
 function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
                     design::ARDDesign, rng::AbstractRNG, keep_latent::Bool;
                     Y::Union{Nothing, Matrix{Int}} = nothing)
+    _check(m)
     μd, σd, ph = split_theta(θ)
     length(ph) == K_hidden(design) || error("θ has $(length(ph)) prevalences; design has $(K_hidden(design))")
     p = vcat(design.p_known, ph)
     K = length(p)
+    comm = m.community !== :none
+    # community exposure multipliers r_ck = p̃_ck / p_k (C × K); with a = 0 exactly 1
+    r = comm ? (η.a .* block_prevalences(p, η.π, η.ω) .+ (1 - η.a) .* p') ./ p' : ones(0, 0)
     τ = visibility_factors(p, K_known(design); ψ = η.ψ, sτ = η.sτ, h = η.h, e = η.e,
                            p_ref = reference_prevalence(design))
     dc = _design_consts(design)                           # shared, read-only
@@ -207,7 +260,16 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
     X = keep_latent ? Matrix{Int}(undef, n, K) : Matrix{Int}(undef, 0, 0)
     E = keep_latent ? falses(n, K) : falses(0, 0)       # true where the item was enumerated
     A = keep_latent ? zeros(n) : zeros(0); Bv = keep_latent ? zeros(n) : zeros(0)   # α_i, β_i
-    d = draw_degrees(rng, μd, σd, n; integer = false)
+    d = if comm                          # with a cluster-level degree effect; the same randn draws
+        sρ, sε = sqrt(η.ρ_d), sqrt(1 - η.ρ_d)
+        dd = randn(rng, n)
+        for i in 1:n
+            dd[i] = exp(μd + σd * (sρ * η.u[cid[i]] + sε * dd[i]))
+        end
+        dd
+    else
+        draw_degrees(rng, μd, σd, n; integer = false)
+    end
     q = isnothing(qdist) ? fill(η.mq, n) : rand(rng, qdist, n)
     # x^ζ for small integer x, cached for this data set (NaN = not yet computed)
     powc = fill(NaN, _POW_CACHE_N)
@@ -220,7 +282,7 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
         F = 0.0
         for (j, k) in enumerate(order)
             F += gaps[j] * η.c0
-            x = _rpois(rng, d[i] * p[k] * τ[k])
+            x = _rpois(rng, comm ? d[i] * p[k] * τ[k] * r[c, k] : d[i] * p[k] * τ[k])
             keep_latent && (X[i, k] = x)
             logit = α - η.κ * _log1p_int(x) - η.γ * log1p(F)
             vk = η.sI * η.v[c, k]
@@ -238,7 +300,7 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
             Y[i, k] = y
         end
     end
-    Y, (; d, q, x = X, enumerated = E, τ, α = A, β = Bv)
+    Y, (; d, q, x = X, enumerated = E, τ, α = A, β = Bv, r)
 end
 
 _draw_shift(rng, d::UnivariateDistribution, design) = fill(rand(rng, d), K_hidden(design))

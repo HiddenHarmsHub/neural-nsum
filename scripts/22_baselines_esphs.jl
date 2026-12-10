@@ -49,7 +49,5 @@ if !isempty(old)
     old = old[.!in.(old.method, Ref(methods)), :]        # replace re-fitted methods
     new = vcat(old, new; cols = :union)
 end
-write_results(outcsv, new; seed = 20261220,
-              config = Dict(:methods => join(unique(new.method), ","), :prior => "esphs_sim_prior()",
-                            :data => "public ESPHS file, no top-coding", :chains => "4 × (2000 + 2000)"))
+write_results(outcsv, new)
 println("Saved → $outcsv")

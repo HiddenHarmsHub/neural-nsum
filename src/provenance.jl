@@ -18,19 +18,12 @@ provenance(; extra...) = Dict{String, Any}(
     (string(k) => v for (k, v) in extra)...)
 
 """
-    write_results(path, df; seed, config = Dict())
+    write_results(path, df)
 
-Writes `df` as CSV to `path`, with a `path * ".meta.toml"` sidecar that holds
-the provenance, the seed and the config.
+Writes `df` as CSV to `path`, creating the directory if needed.
 """
-function write_results(path::AbstractString, df; seed = nothing, config = Dict())
+function write_results(path::AbstractString, df)
     mkpath(dirname(path))
     CSV.write(path, df)
-    meta = provenance(; seed = isnothing(seed) ? "none" : seed)
-    meta["config"] = Dict(string(k) => (v isa Number || v isa AbstractString || v isa Bool ? v : string(v))
-                          for (k, v) in config)
-    open(path * ".meta.toml", "w") do io
-        TOML.print(io, meta)
-    end
     path
 end

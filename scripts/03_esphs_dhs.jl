@@ -14,7 +14,6 @@ using NeuralNSUM, Random, Statistics, DataFrames, Printf
 const SEED = 20261202
 const OUT = joinpath(@__DIR__, "..", "results", "esphs_dhs")
 mkpath(OUT)
-cfg = Dict(:missing => "drop", :topcode => "none", :weights => "unweighted", :match => "respondent sex")
 
 name_items = ["nsengimana", "murekatete", "twahirwa", "mukandekezi", "nsabimana", "mukamana",
               "ndayambaje", "nyiraneza", "bizimana", "nyirahabimana", "ndagijimana", "mukandayisenga"]
@@ -31,12 +30,12 @@ sig = DataFrame(map(sources) do (lab, d)
     merge((source = lab, n = d.design.n, clusters = nclusters(d.design),
            mean_log_dhat = mean(log.(filter(>(0), killworth_degrees(d))))), s)
 end)
-write_results(joinpath(OUT, "signatures_by_source.csv"), sig; seed = SEED, config = cfg)
+write_results(joinpath(OUT, "signatures_by_source.csv"), sig)
 
 # ---- 2. interviewer decomposition ---------------------------------------------
 dec = vcat([(t = interviewer_decomposition(d, s.qintnum; match = s.qsex); t.version .= v; t)
             for (v, d, s) in (("meal", meal, smeal), ("standard", std_, sstd))]...)
-write_results(joinpath(OUT, "interviewer_decomposition.csv"), dec; seed = SEED, config = cfg)
+write_results(joinpath(OUT, "interviewer_decomposition.csv"), dec)
 
 # ---- 3. definition of knowing: item means ---------------------------------------
 cols = vcat(meal.design.known_names, meal.design.hidden_names)
@@ -45,7 +44,7 @@ im = DataFrame(item = cols, qnum = meal.design.position,
                mean_meal = vec(mean(meal.Y; dims = 1)), mean_standard = vec(mean(std_.Y; dims = 1)),
                zero_meal = vec(mean(meal.Y .== 0; dims = 1)), zero_standard = vec(mean(std_.Y .== 0; dims = 1)))
 im.ratio_standard_to_meal = im.mean_standard ./ im.mean_meal
-write_results(joinpath(OUT, "item_means_by_version.csv"), im; seed = SEED, config = cfg)
+write_results(joinpath(OUT, "item_means_by_version.csv"), im)
 
 # ---- report ----------------------------------------------------------------------
 f3(x) = @sprintf("%.3f", x)

@@ -2,7 +2,8 @@
 # simulator, and on its own simulator's data with a feature that no simulator includes.
 #
 #   julia --project=. -t 16 scripts/21_misspec.jl [config ...]
-#   (default: standard_esphs sbm_esphs clustered_esphs seqrecall_esphs seqrecall_vis_esphs;
+#   (default: standard_esphs sbm_esphs clustered_esphs seqrecall_esphs seqrecall_vis_esphs
+#    seqrecall_latent_esphs seqrecall_latent_vis_esphs;
 #    untrained configs are skipped; all configs must share the design and prior)
 #   N_TEST=500 (data sets per test generator), USE_GPU=1
 #
@@ -30,7 +31,8 @@ const SEED = 20261210
 root = normpath(joinpath(@__DIR__, ".."))
 OUT = joinpath(root, "results", "misspec")
 mkpath(OUT)
-configs = isempty(ARGS) ? ["standard_esphs", "sbm_esphs", "clustered_esphs", "seqrecall_esphs", "seqrecall_vis_esphs"] : ARGS
+configs = isempty(ARGS) ? ["standard_esphs", "sbm_esphs", "clustered_esphs", "seqrecall_esphs", "seqrecall_vis_esphs",
+                            "seqrecall_latent_esphs", "seqrecall_latent_vis_esphs"] : ARGS
 configs = filter(c -> isdir(model_dir(c)), configs)
 length(configs) >= 1 || error("no trained configs")
 exps = [load_experiment(c) for c in configs]
@@ -101,8 +103,7 @@ for (c, e) in zip(configs, exps)
     end
 end
 M = DataFrame(rows)
-write_results(joinpath(OUT, "matrix.csv"), M; seed = SEED,
-              config = Dict(:configs => join(configs, ","), :N_test => N_TEST, :perturbations => join(PERTURBATIONS, ",")))
+write_results(joinpath(OUT, "matrix.csv"), M)
 
 # ---- heatmaps ----------------------------------------------------------------------------
 const INK, INK2 = colorant"#191919", colorant"#666666"

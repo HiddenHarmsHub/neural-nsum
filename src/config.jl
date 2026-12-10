@@ -66,7 +66,8 @@ keyword arguments of its constructor that are plain values (`count`,
 `community`, `block_by`, `known_structure`, `B`, `t5`, `t10`, ...).
 Distribution-valued priors keep their defaults, with one special key:
 `hidden_shift` = `"none"` | `"visibility_prior"` | `"visibility_prior_x2"`,
-for `SeqRecallNSUM`.
+for `SeqRecallNSUM`, and `stau_max` (a number), which sets its visibility scatter prior
+`sτ_dist = Uniform(0, stau_max)` (default 1).
 """
 function model_from_config(d::Dict)
     ctor = Dict("StandardNSUM" => StandardNSUM, "SBMNSUM" => SBMNSUM,
@@ -74,7 +75,7 @@ function model_from_config(d::Dict)
                 "ClusteredNSUM" => ClusteredNSUM, "SeqRecallNSUM" => SeqRecallNSUM)[d["type"]]
     kw = Dict{Symbol, Any}()
     for (k, v) in d
-        k in ("type", "hidden_shift") && continue
+        k in ("type", "hidden_shift", "stau_max") && continue
         kw[Symbol(k)] = k in _SYMBOL_FIELDS ? Symbol(v) : v
     end
     hs = get(d, "hidden_shift", "none")
@@ -85,6 +86,7 @@ function model_from_config(d::Dict)
     elseif hs != "none"
         error("unknown hidden_shift $hs")
     end
+    haskey(d, "stau_max") && (kw[:sτ_dist] = Uniform(0.0, Float64(d["stau_max"])))
     ctor(; kw...)
 end
 

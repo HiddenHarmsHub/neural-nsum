@@ -63,8 +63,7 @@ end
 df = DataFrame(rows)
 
 tag = isempty(METHOD) ? ex.name : "$(ex.name)_$METHOD"
-write_results(joinpath(root, "results", "hmc_convergence", "$tag.csv"), df;
-              seed = a["seed"], config = Dict(:config => ex.name, :method => isempty(METHOD) ? "gold" : METHOD))
+write_results(joinpath(root, "results", "hmc_convergence", "$tag.csv"), df)
 
 pct(x) = @sprintf("%5.1f%%", 100 * mean(x))
 println("$tag: $(nrow(df)) fits, $(count(df.converged)) converged ($(pct(df.converged)))")

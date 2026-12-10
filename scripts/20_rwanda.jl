@@ -3,7 +3,8 @@
 # basic NSUM benchmark.
 #
 #   julia --project=. -t 16 scripts/20_rwanda.jl [config ...]
-#   (default: standard_esphs sbm_esphs clustered_esphs seqrecall_esphs seqrecall_vis_esphs;
+#   (default: standard_esphs sbm_esphs clustered_esphs seqrecall_esphs seqrecall_vis_esphs
+#    seqrecall_latent_esphs seqrecall_latent_vis_esphs;
 #    configs without trained members are skipped)
 #
 # For each config, on the public ESPHS file (n = 2405, no top-coding, unweighted, as in training):
@@ -29,7 +30,8 @@ const NPE_DRAWS = 4000
 root = normpath(joinpath(@__DIR__, ".."))
 OUT = joinpath(root, "results", "rwanda")
 mkpath(OUT)
-configs = isempty(ARGS) ? ["standard_esphs", "sbm_esphs", "clustered_esphs", "seqrecall_esphs", "seqrecall_vis_esphs"] : ARGS
+configs = isempty(ARGS) ? ["standard_esphs", "sbm_esphs", "clustered_esphs", "seqrecall_esphs", "seqrecall_vis_esphs",
+                            "seqrecall_latent_esphs", "seqrecall_latent_vis_esphs"] : ARGS
 
 data, _ = load_esphs()
 batch = ard_batch(data)
@@ -102,11 +104,9 @@ for c in configs
 end
 isempty(done) && error("no trained ESPHS-design configs found among: $(join(configs, ", "))")
 est = DataFrame(est_rows); ood = DataFrame(ood_rows); oodx = DataFrame(oodx_rows)
-cfg = Dict(:configs => join(done, ","), :data => "public ESPHS file, n = $(data.design.n), no top-coding, unweighted",
-           :N_ref => N_REF, :npe_draws => NPE_DRAWS)
-write_results(joinpath(OUT, "neural_estimates.csv"), est; config = cfg)
-write_results(joinpath(OUT, "ood.csv"), ood; config = cfg)
-write_results(joinpath(OUT, "ood_expert.csv"), oodx; config = cfg)
+write_results(joinpath(OUT, "neural_estimates.csv"), est)
+write_results(joinpath(OUT, "ood.csv"), ood)
+write_results(joinpath(OUT, "ood_expert.csv"), oodx)
 
 # ---- benchmarks ----------------------------------------------------------------------
 bench = NamedTuple[]

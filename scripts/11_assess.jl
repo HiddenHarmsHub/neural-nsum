@@ -34,7 +34,6 @@ USE_GPU && use_cuda!()   # Flux.gpu is a no-op without this (see use_cuda!)
 a = ex.cfg["assess"]
 OUT = normpath(joinpath(@__DIR__, "..", "results", "assess", ex.name))
 mkpath(OUT)
-cfg = Dict(:config => ex.name, :N_test => a["N_test"], :test_seed => a["seed"], :gpu => USE_GPU)
 names = parameter_names(ex.prior, ex.design)
 d = nparams(ex.prior)
 probs = Float64.(DEFAULT_PROBS)
@@ -190,14 +189,14 @@ tarp_ok = isnothing(tarp_res) ? missing : tarp_res.max_dev < tarp_crit
 npe_pass = isempty(npes) ? missing : (v_npe.pass && sbc_ok && tarp_ok)
 
 # ---- write --------------------------------------------------------------------------
-write_results(joinpath(OUT, "coverage.csv"), vcat(cov_nbe, cov_npe; cols = :union); seed = a["seed"], config = cfg)
-write_results(joinpath(OUT, "binned_coverage.csv"), binned; seed = a["seed"], config = cfg)
-write_results(joinpath(OUT, "scores.csv"), scores; seed = a["seed"], config = cfg)
-write_results(joinpath(OUT, "members.csv"), members; seed = a["seed"], config = cfg)
-isempty(sbc) || write_results(joinpath(OUT, "sbc.csv"), sbc; seed = a["seed"], config = cfg)
-isnothing(tarp_res) || write_results(joinpath(OUT, "tarp.csv"), DataFrame(alpha = tarp_res.αs, ecp = tarp_res.ecp); seed = a["seed"], config = cfg)
-isempty(hmc_cmp) || write_results(joinpath(OUT, "hmc_comparison.csv"), hmc_cmp; seed = a["seed"], config = cfg)
-isempty(comp) || write_results(joinpath(OUT, "competitors.csv"), comp; seed = a["seed"], config = cfg)
+write_results(joinpath(OUT, "coverage.csv"), vcat(cov_nbe, cov_npe; cols = :union))
+write_results(joinpath(OUT, "binned_coverage.csv"), binned)
+write_results(joinpath(OUT, "scores.csv"), scores)
+write_results(joinpath(OUT, "members.csv"), members)
+isempty(sbc) || write_results(joinpath(OUT, "sbc.csv"), sbc)
+isnothing(tarp_res) || write_results(joinpath(OUT, "tarp.csv"), DataFrame(alpha = tarp_res.αs, ecp = tarp_res.ecp))
+isempty(hmc_cmp) || write_results(joinpath(OUT, "hmc_comparison.csv"), hmc_cmp)
+isempty(comp) || write_results(joinpath(OUT, "competitors.csv"), comp)
 
 # ---- figure ---------------------------------------------------------------------------
 const BLUE, ORANGE, GRAY, INK, INK2 = colorant"#257de0", colorant"#f47230", colorant"#9c9c9c", colorant"#191919", colorant"#666666"
