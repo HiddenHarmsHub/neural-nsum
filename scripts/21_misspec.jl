@@ -2,7 +2,7 @@
 # simulator, and on its own simulator's data with a feature that no simulator includes.
 #
 #   julia --project=. -t 16 scripts/21_misspec.jl [config ...]
-#   (default: standard_esphs sbm_esphs clustered_esphs seqrecall_esphs seqrecall_vis_esphs
+#   (default: standard_esphs_K4x sbm_esphs clustered_esphs seqrecall_esphs seqrecall_vis_esphs
 #    seqrecall_latent_esphs seqrecall_latent_vis_esphs;
 #    untrained configs are skipped; all configs must share the design and prior)
 #   N_TEST=500 (data sets per test generator), USE_GPU=1
@@ -31,7 +31,7 @@ const SEED = 20261210
 root = normpath(joinpath(@__DIR__, ".."))
 OUT = joinpath(root, "results", "misspec")
 mkpath(OUT)
-configs = isempty(ARGS) ? ["standard_esphs", "sbm_esphs", "clustered_esphs", "seqrecall_esphs", "seqrecall_vis_esphs",
+configs = isempty(ARGS) ? ["standard_esphs_K4x", "sbm_esphs", "clustered_esphs", "seqrecall_esphs", "seqrecall_vis_esphs",
                             "seqrecall_latent_esphs", "seqrecall_latent_vis_esphs"] : ARGS
 configs = filter(c -> isdir(model_dir(c)), configs)
 length(configs) >= 1 || error("no trained configs")

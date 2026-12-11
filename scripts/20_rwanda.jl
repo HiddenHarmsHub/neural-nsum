@@ -3,7 +3,7 @@
 # basic NSUM benchmark.
 #
 #   julia --project=. -t 16 scripts/20_rwanda.jl [config ...]
-#   (default: standard_esphs sbm_esphs clustered_esphs seqrecall_esphs seqrecall_vis_esphs
+#   (default: standard_esphs_K4x sbm_esphs clustered_esphs seqrecall_esphs seqrecall_vis_esphs
 #    seqrecall_latent_esphs seqrecall_latent_vis_esphs;
 #    configs without trained members are skipped)
 #
@@ -30,7 +30,7 @@ const NPE_DRAWS = 4000
 root = normpath(joinpath(@__DIR__, ".."))
 OUT = joinpath(root, "results", "rwanda")
 mkpath(OUT)
-configs = isempty(ARGS) ? ["standard_esphs", "sbm_esphs", "clustered_esphs", "seqrecall_esphs", "seqrecall_vis_esphs",
+configs = isempty(ARGS) ? ["standard_esphs_K4x", "sbm_esphs", "clustered_esphs", "seqrecall_esphs", "seqrecall_vis_esphs",
                             "seqrecall_latent_esphs", "seqrecall_latent_vis_esphs"] : ARGS
 
 data, _ = load_esphs()
