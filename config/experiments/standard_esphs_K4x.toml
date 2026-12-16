@@ -1,6 +1,8 @@
 # Standard binomial NSUM at the ESPHS design, with 4× the simulation budget per epoch (K = 200000
 # for the NBE and NPE). standard_esphs over-covered at K = 50000; pc_sweep_M_K4x was the closest to
-# HMC in the network sweep. Otherwise identical to standard_esphs.toml.
+# HMC in the network sweep. Early stopping is off (stopping_epochs = epochs): with K_val = 2000 the
+# validation risk is too noisy for this high-contraction model, and members 4–5 stopped early
+# (NBE epochs 81 and 32), widening the ensemble. Otherwise identical to standard_esphs.toml.
 name = "standard_esphs_K4x"
 
 [model]
@@ -28,7 +30,7 @@ K = 200000             # data sets per epoch (4× standard_esphs), simulated jus
 K_val = 2000
 epochs = 100           # cosine-annealed learning rate over this many epochs
 batchsize = 64
-stopping_epochs = 10
+stopping_epochs = 100  # = epochs: early stopping off
 learning_rate = 5e-4
 
 [npe]
@@ -40,7 +42,7 @@ K = 200000             # 4× standard_esphs
 K_val = 2000
 epochs = 60
 batchsize = 64
-stopping_epochs = 10
+stopping_epochs = 60   # = epochs: early stopping off
 learning_rate = 5e-4
 
 [assess]
