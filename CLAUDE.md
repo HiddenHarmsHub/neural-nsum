@@ -37,11 +37,11 @@ will be rewritten for the *Annals of Applied Statistics* (AoAS). Both authors ha
   - AoAS follow-up configs (2026-12-18, not yet trained; commands in `slurm/README.md` section 6), all with `[prior] sigma_d = [0.2, 2.5]` and no early stopping:
     - `seqrecall{,_vis,_latent,_latent_vis}_esphs_sd25`: the four response-error models with the wider σ_d prior. `seqrecall_latent_vis_esphs_sd25` is the new primary (`PRIMARY` in `30_paper_figures.jl`).
     - Decomposition, from the primary: `_no_communities`, `_no_cluster_degree`, `_no_recall_bias`, `_no_recall`, `_no_switch`, `_no_item_cluster`, `_no_gap_fatigue`.
-    - Sensitivity: `_vis_x2`, `_vis_pooled` (pooled h prior for MSM and IDU), `_dhs_meal`, `_dhs_standard` (design `esphs_dhs`; need `data/DHS` on the cluster).
+    - Sensitivity: `_vis_x2`, `_vis_pooled` (pooled h prior for MSM and IDU), `_dhs_meal`, `_dhs_standard` (design `esphs_dhs`; need `data/DHS` on the cluster). In the lean plan (user, 2026-12-19) only `_dhs_standard` is run; the others, and the competitors on the positive controls, are kept as configs but not submitted, and the paper no longer promises them.
     - Leave-one-out: virtual configs `<base>__loo_<population>` (no file; `load_experiment` builds them with `design.holdout`).
     - Using the visibility data once (2026-12-19, not yet trained; `slurm/README.md` section 7): `seqrecall_latent_vis_esphs_sd25_cross_arm` (h_k prior from the Standard arm only, fitted to the Meal public file) and `seqrecall_latent_probe_esphs_meal_sd25` (the joint model, below; DHS Meal design, needs `data/DHS`).
   - Config options: `[model.fix]` fixes a parameter at a value (aliases in `_FIX_ALIASES`, e.g. `a`, `rho_d`, `psi`, `stau`, `mq`, `kappa_q`, `alpha0`); `gap_fatigue = false` (no fatigue from unmodelled items); `hidden_shift = "visibility_prior" | "visibility_prior_x2" | "visibility_prior_pooled"`; `[prior] sigma_d`; `[design] holdout`. `experiment_data(ex)` returns the data matching a config's design (holdout-permuted, or the DHS version).
-- `slurm/`: the HPC job scripts; see `slurm/README.md`.
+- `slurm/`: the HPC job scripts; see `slurm/README.md`. `bash slurm/submit_followup.sh` submits the lean AoAS follow-up plan (57 jobs, about 140 GPU-hours: main, visibility and `_dhs_standard` configs × 5 members, decomposition × 2, leave-one-out × 1 without assessment) in one go, chained with `afterok` dependencies (`DRY_RUN=1` to print). Run it with `bash`: the execute bit is lost in the cluster checkout.
 - `R/rwanda_basic_nsum.R`: the basic-NSUM benchmark, with the weighted point estimate fixed.
 - `scripts/`: numbered experiment scripts that write to `results/`.
   - `00_timing.jl`: simulation timing.
@@ -107,7 +107,7 @@ will be rewritten for the *Annals of Applied Statistics* (AoAS). Both authors ha
   - P4 items 1–2, in Turing: the Poisson SBM gold standard (`pc_sbm_sub500`), the tractable competitors `cluster_re` and `concave_heap`, and the published competitors `zheng_od` and `laga_corr`, all validated on simulated data (see `slurm/README.md` for the costs).
   - P4 item 3: the SeqRecall gold standard is an exact Gibbs sampler, not PMCMC: the likelihood is exact up to standard continuous latents. **Paper implication:** this weakens "intractable" for SeqRecall; the honest framing is a bespoke exact sampler costing about an hour per data set against milliseconds for the NBE.
 - **Next:** writing up. Open items:
-  - Run the AoAS follow-up jobs (`slurm/README.md` section 6), then rerun `20_rwanda`, `23_loo`, `24_ppc`, `30_paper_figures` and `31_paper_tables` with the `_sd25` names, and replace the `% FOLLOW-UP:` text in the paper.
+  - Run the AoAS follow-up jobs (`bash slurm/submit_followup.sh`; `slurm/README.md` sections 6 and 7), then rerun `20_rwanda`, `23_loo`, `24_ppc`, `30_paper_figures` and `31_paper_tables` with the `_sd25` names, and replace the `% FOLLOW-UP:` text in the paper.
   - `sbm_poisson` (HMC baseline on ESPHS) did not converge (R̂ 1.053, ESS 161); refit or drop it from the paper.
   - `sbm_esphs` and `seqrecall_vis_esphs` NPEs fail G2 narrowly (over-coverage); a K×4 retrain would probably fix them, as it did for standard.
   - The `standard_esphs` (K = 50000) results are superseded by `standard_esphs_K4x`; keep them only as the budget comparison.

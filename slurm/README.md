@@ -154,12 +154,22 @@ sbatch slurm/analysis_cpu.sbatch scripts/21_misspec.jl
 
 ## 6. AoAS follow-up runs (added 2026-12-18)
 
-**All of sections 6 and 7 in one go:** `GPU_OPTS="..." CPU_OPTS="..." slurm/submit_followup.sh`
-(`DRY_RUN=1` prints the 100 sbatch commands without submitting). It chains everything with
-`afterok` dependencies: training, then each config's CPU assessment, then the analyses (on CPU
-nodes, `analysis_cpu.sbatch`), and logs every job id in `logs/followup_jobs.tsv`. It checks
-first that the configs, `data/DHS/`, `results/visibility/h_prior_cross_arm.csv` and the positive
-controls' trained members are present. The commands below are the same jobs, one by one.
+**The lean plan, in one go (2026-12-19):** `bash slurm/submit_followup.sh` from the repository
+root (`DRY_RUN=1` prints its 57 sbatch commands without submitting; no account options are needed,
+`train.sbatch` sets its own). It chains everything with `afterok` dependencies: training, then
+each config's CPU assessment, then the analyses (on CPU nodes, `analysis_cpu.sbatch`), and logs
+every job id in `logs/followup_jobs.tsv`. About 140 GPU-hours: the four main `_sd25` configs, the
+cross-arm and joint models and `_dhs_standard` with five members, the seven decomposition configs
+with two (Figure 5 compares medians only), and the 22 leave-one-out configs with one and no
+assessment. It checks first that the configs, `data/DHS/` and
+`results/visibility/h_prior_cross_arm.csv` are present.
+
+Left out of the lean plan (configs kept in case a reviewer asks): `_vis_x2` and `_vis_pooled`
+(the joint model's uniform h prior is the limiting case of a wider visibility prior, and pooling
+would give MSM and IDU an identification that the survey does not support), `_dhs_meal` (the
+public file is the Meal arm, which the primary model already fits) and step 5, the competitors on
+the positive controls (the paper now says that their calibration on simulated surveys is not
+assessed). The commands below are the full original plan, one by one.
 
 These fill the paper's remaining results: the wider σ_d prior, the decomposition (Figure 5), the
 sensitivity analyses, the two definitions of knowing, the leave-one-out back estimates (Figure 3),
