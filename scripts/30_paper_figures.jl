@@ -13,7 +13,7 @@
 #   (d) coverage minus nominal level at the ESPHS design, one panel per model.
 # Figure 4, Rwanda sizes: NBE posterior medians with 50% and 95% intervals under each model, with
 #   basic scale-up and the converged likelihood fits to ESPHS. Models that most ensemble members flag
-#   as out of distribution are drawn pale and labelled with the number of members that flag them.
+#   as out of distribution are drawn grey and dashed, labelled with the number of members that flag them.
 #
 # Prior predictive figure: for each diagnostic statistic, the 50% and 95% prior predictive
 #   intervals and median under each model at the ESPHS design, against the ESPHS value.
@@ -46,7 +46,7 @@ const GRID, AXISC, WASH, WHITE = colorant"#e7e7e7", colorant"#c2c2c2", colorant"
 
 const ALL_MODELS = [
     (cfg = "standard_esphs_K4x",         label = "Random degree",             short = "Random degree",     col = colorant"#257de0"),
-    (cfg = "sbm_esphs",                  label = "Stochastic block",          short = "Stochastic block",  col = colorant"#f47230"),
+    (cfg = "sbm_esphs",                  label = "Stochastic block",          short = "Block model",       col = colorant"#f47230"),
     (cfg = "clustered_esphs",            label = "Clustered",                 short = "Clustered",         col = colorant"#00b894"),
     (cfg = "seqrecall_esphs",            label = "Response",                  short = "Response",          col = colorant"#f2a600"),
     (cfg = "seqrecall_vis_esphs",        label = "Response, visibility prior", short = "Resp., visibility", col = colorant"#ee7fac"),
@@ -297,7 +297,7 @@ yt4 = ([ypos(i) for i in 1:length(ylabels4)], ylabels4)
 ylim4 = (0.4, ypos(length(ylabels4)) + 0.6)
 xlim4 = (80.0, 6e5)
 
-f4 = Figure(size = (406, 60 + 15 * length(ylabels4)), figure_padding = (2, 6, 2, 2))
+f4 = Figure(size = (406, 70 + 15 * length(ylabels4)), figure_padding = (2, 6, 2, 2))
 axs4 = Axis[]
 for (j, (pop, plab)) in enumerate(POPS)
     ax = Axis(f4[1, j], title = plab, xscale = log10, yreversed = true, yticks = yt4,
@@ -311,11 +311,15 @@ for (j, (pop, plab)) in enumerate(POPS)
         y = ypos(r.row)
         if r.kind == "model"
             md = MODELS[r.row]
-            fl = flagged(md.cfg)
-            c = fl ? (md.col, 0.45) : md.col
-            linesegments!(ax, [r.lo95, r.hi95], [y, y], color = c, linewidth = 1.0)
-            linesegments!(ax, [r.lo50, r.hi50], [y, y], color = c, linewidth = 3.2)
-            nbe!(ax, [r.median], [y], c; ms = 5.2)
+            if flagged(md.cfg)      # out of distribution: grey, dashed, so the extrapolation doesn't read as an estimate
+                linesegments!(ax, [r.lo95, r.hi95], [y, y], color = AXISC, linewidth = 1.0, linestyle = :dash)
+                linesegments!(ax, [r.lo50, r.hi50], [y, y], color = AXISC, linewidth = 3.2)
+                nbe!(ax, [r.median], [y], AXISC; ms = 5.2)
+            else
+                linesegments!(ax, [r.lo95, r.hi95], [y, y], color = md.col, linewidth = 1.0)
+                linesegments!(ax, [r.lo50, r.hi50], [y, y], color = md.col, linewidth = 3.2)
+                nbe!(ax, [r.median], [y], md.col; ms = 5.2)
+            end
         else
             linesegments!(ax, [r.lo95, r.hi95], [y, y], color = INK2, linewidth = 1.0)
             isnan(r.lo50) || linesegments!(ax, [r.lo50, r.hi50], [y, y], color = INK2, linewidth = 3.2)
@@ -332,10 +336,12 @@ Legend(f4[3, 1:4],
        [[LineElement(color = INK2, linewidth = 1.0, points = Point2f[(0, 0.5), (1, 0.5)]),
          LineElement(color = INK2, linewidth = 3.2, points = Point2f[(0.25, 0.5), (0.75, 0.5)]),
          MarkerElement(marker = :circle, color = INK2, strokecolor = WHITE, strokewidth = 0.5, markersize = 5)],
+        [LineElement(color = AXISC, linewidth = 1.0, linestyle = :dash, points = Point2f[(0, 0.5), (1, 0.5)]),
+         MarkerElement(marker = :circle, color = AXISC, strokecolor = WHITE, strokewidth = 0.5, markersize = 5)],
         MarkerElement(marker = :diamond, color = INK2, markersize = 5),
         PolyElement(color = WASH)],
-       ["Median, 50% and 95% intervals", "Scale-up estimator and likelihood fits", "Outside the prior"],
-       orientation = :horizontal, tellwidth = false, patchsize = (12, 7))
+       ["Median, 50% and 95% intervals", "ESPHS out of distribution", "Scale-up and likelihood fits", "Outside the prior"],
+       orientation = :horizontal, tellwidth = false, patchsize = (12, 7), nbanks = 2)
 rowgap!(f4.layout, 1, 2); rowgap!(f4.layout, 2, 3)
 
 save(joinpath(OUT, "fig4_sizes.pdf"), f4; pt_per_unit = 1)
