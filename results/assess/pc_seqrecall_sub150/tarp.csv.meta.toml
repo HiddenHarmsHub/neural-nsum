@@ -1,0 +1,11 @@
+julia = "1.12.2"
+threads = 32
+commit = "35c0e6f"
+time = "2026-12-02T20:11:29.998"
+seed = 777
+
+[config]
+gpu = false
+config = "pc_seqrecall_sub150"
+N_test = 1000
+test_seed = 777

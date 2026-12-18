@@ -127,7 +127,7 @@ function build_summary_network(design::ARDDesign, nout::Int, standardisation;
                                width::Int = 128, depth::Int = 2, h1::Int = 64, h2::Int = 64)
     Pc, wc, logm = pooling_matrices(design; nested, weighted)
     μ, σ = standardisation
-    ψ1 = _mlp(K_total(design), width, depth, h1)
+    ψ1 = _mlp(n_columns(design), width, depth, h1)
     ψ2 = _mlp(h1 + 1, width, depth, h2)
     ϕ = _mlp(h2 + length(μ), width, depth, nout)
     ARDSummaryNetwork(ψ1, ψ2, ϕ, Pc, wc, logm, μ, σ)
@@ -244,7 +244,7 @@ function make_simulator(model::ARDModel, design::ARDDesign, prior::NSUMPrior;
         seeds = rand(rng, UInt64, K)
         # simulate and featurise each data set on the same task, with a count buffer and summary
         # scratch from the pool (the counts are consumed before the next draw into the buffer)
-        X = Array{Float32}(undef, K_total(design), design.n, K)
+        X = Array{Float32}(undef, n_columns(design), design.n, K)
         S = Matrix{Float32}(undef, summary_dim(ec), K)
         _foreach_chunk(K, pool) do j, scr, Ybuf
             _featurise!(X, S, j, simulate(model, Θ[:, j], design; rng = Xoshiro(seeds[j]), Y = Ybuf), ec, scr)

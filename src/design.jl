@@ -25,6 +25,12 @@ Fields
                       the 28 summation items q302–q329). Sequential response
                       models use them as fatigue burden. Defaults to
                       `sort(position)`.
+- `aux_names`         names of auxiliary per-respondent count columns that follow
+                      the K′+K ARD columns in `Y` (default none). The joint model
+                      of `SeqRecallNSUM(probe = true)` uses them for the answers
+                      of the ESPHS named-acquaintance module (`PROBE_AUX_NAMES`).
+                      They are not ARD items: `K_total` excludes them, and the
+                      Killworth, signature and fatigue code never sees them.
 """
 struct ARDDesign
     n::Int
@@ -37,8 +43,10 @@ struct ARDDesign
     position::Vector{Int}
     total_population::Float64
     instrument::Vector{Int}
+    aux_names::Vector{String}
     function ARDDesign(n, p_known, known_names, hidden_names, cluster, region,
-                       weights, position, total_population, instrument = sort(position))
+                       weights, position, total_population, instrument = sort(position),
+                       aux_names = String[])
         Kk, Kh = length(p_known), length(hidden_names)
         length(known_names) == Kk || error("known_names length ≠ length(p_known)")
         length(cluster) == n || error("cluster must have length n")
@@ -49,15 +57,19 @@ struct ARDDesign
         allunique(position) || error("position codes must be unique")
         issubset(position, instrument) || error("every position must appear in instrument")
         allunique(instrument) || error("instrument codes must be unique")
+        allunique(aux_names) || error("aux_names must be unique")
         new(n, Float64.(p_known), String.(known_names), String.(hidden_names),
             Int.(cluster), Int.(region), Float64.(weights), Int.(position),
-            Float64(total_population), Int.(instrument))
+            Float64(total_population), Int.(instrument), String.(aux_names))
     end
 end
 
 K_known(d::ARDDesign)  = length(d.p_known)
 K_hidden(d::ARDDesign) = length(d.hidden_names)
 K_total(d::ARDDesign)  = K_known(d) + K_hidden(d)
+K_aux(d::ARDDesign)    = length(d.aux_names)
+"""Number of columns of `Y`: the K′+K ARD items, then the auxiliary columns."""
+n_columns(d::ARDDesign) = K_total(d) + K_aux(d)
 nclusters(d::ARDDesign) = length(unique(d.cluster))
 
 """
@@ -120,6 +132,7 @@ function _design_consts(d::ARDDesign)::DesignConsts
 end
 known_block(d::ARDDesign)  = 1:K_known(d)
 hidden_block(d::ARDDesign) = (K_known(d) + 1):K_total(d)
+aux_block(d::ARDDesign)    = (K_total(d) + 1):n_columns(d)
 
 """
     toy_design(; n = 500, p_known = [0.02, 0.015, 0.01], K_hidden = 3,
@@ -141,14 +154,15 @@ end
     ARDData(Y, design)
 
 Observed or simulated ARD: `Y` is `n × (K′ + K)` with the known-population
-columns first.
+columns first, followed by the design's auxiliary columns if it has any
+(`n × (K′ + K + A)`).
 """
 struct ARDData
     Y::Matrix{Int}
     design::ARDDesign
     function ARDData(Y::AbstractMatrix{<:Integer}, design::ARDDesign)
-        size(Y) == (design.n, K_total(design)) ||
-            error("Y is $(size(Y)); design expects $((design.n, K_total(design)))")
+        size(Y) == (design.n, n_columns(design)) ||
+            error("Y is $(size(Y)); design expects $((design.n, n_columns(design)))")
         new(Matrix{Int}(Y), design)
     end
 end
@@ -156,6 +170,7 @@ end
 Base.size(data::ARDData) = size(data.Y)
 known_block(data::ARDData)  = view(data.Y, :, known_block(data.design))
 hidden_block(data::ARDData) = view(data.Y, :, hidden_block(data.design))
+aux_block(data::ARDData)    = view(data.Y, :, aux_block(data.design))
 
 """Return a copy of `design` with the given fields replaced."""
 function with_design(d::ARDDesign; kwargs...)

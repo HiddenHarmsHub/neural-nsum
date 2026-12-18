@@ -51,7 +51,7 @@ include("provenance.jl")
 include("config.jl")
 
 # design / data
-export ARDDesign, ARDData, toy_design, K_known, K_hidden, K_total, nclusters,
+export ARDDesign, ARDData, toy_design, K_known, K_hidden, K_total, K_aux, n_columns, aux_block, nclusters,
        known_block, hidden_block, with_design, subset_respondents, answer_order, cluster_index
 # priors
 export NSUMPrior, PrevalencePrior, default_sim_prior, esphs_sim_prior, expected_hidden_counts,
@@ -65,7 +65,7 @@ export ARDModel, StandardNSUM, SBMNSUM, LatentSpaceNSUM, RecallSubsetNSUM,
 # Killworth
 export killworth_degrees, killworth_degrees_loo, killworth_prevalence
 # ESPHS
-export load_esphs, load_esphs_dhs, read_dhs_fixed, probe_alters, esphs_design, esphs_subdesign, ESPHS_QNUM, ESPHS_HIDDEN, ESPHS_INSTRUMENT
+export load_esphs, load_esphs_dhs, read_dhs_fixed, probe_alters, probe_aux_columns, PROBE_AUX_NAMES, PROBE_TARGETS, probe_yes_probabilities, esphs_design, esphs_subdesign, esphs_holdout, ESPHS_QNUM, ESPHS_HIDDEN, ESPHS_INSTRUMENT
 # features / estimators
 export encode, ExpertConfig, expert_summaries, expert_names, ARDBatch, ard_batch,
        ARDSummaryNetwork, SharedQuantileEstimator, Frozen, pooling_matrices, pilot_standardisation,
@@ -79,7 +79,7 @@ export central_levels, interval_at, coverage_summary, binned_coverage, point_met
        contraction, sbc_ranks, sbc_uniformity, tarp, draws_to_quantiles,
        OODReference, ood_reference, ood_percentile
 # experiment configs and trained members
-export load_experiment, model_dir, build_nbe_from_config, build_npe_from_config,
+export load_experiment, experiment_data, model_dir, build_nbe_from_config, build_npe_from_config,
        save_member, load_member, load_members
 # signatures
 export known_residuals, oneway_icc, cluster_icc, residual_correlation,

@@ -84,9 +84,13 @@ The prior for simulation studies at the ESPHS design (`esphs_design()`).
   p = 10^−4.5 gives an expected total count λ_k = n E[d] p_k of about 5, which
   is the detection limit: below it, the data barely move the prior. See
   [`expected_hidden_counts`](@ref).
+
+`sigma_d = (lo, hi)` changes the σ_d range. The posteriors for ESPHS sit at the
+default upper bound of 1.2, so the follow-up configs (`*_sd25`) use (0.2, 2.5),
+the range of the JSSAM analysis widened down to 0.2.
 """
-function esphs_sim_prior(K::Int = 4; log10p = (-4.5, -1.5))
-    NSUMPrior(Uniform(3.0, 6.0), Uniform(0.2, 1.2),
+function esphs_sim_prior(K::Int = 4; log10p = (-4.5, -1.5), sigma_d = (0.2, 1.2))
+    NSUMPrior(Uniform(3.0, 6.0), Uniform(sigma_d...),
               [PrevalencePrior(Uniform(log10p...), :log10p) for _ in 1:K])
 end
 

@@ -96,6 +96,32 @@ simulation-study design. Keyword arguments go to [`load_esphs`](@ref).
 esphs_design(; kwargs...) = first(load_esphs(; kwargs...)).design
 
 """
+    esphs_holdout(x, name) -> ARDDesign or ARDData
+
+The ESPHS design (or data) with the known population `name` moved to the
+first hidden column, so that an estimator trained on it estimates that
+population's prevalence as if it were hidden: the leave-one-out back estimate.
+The item keeps its questionnaire position, and `p_known` loses its entry; the
+true size is `x.p_known[j] * total_population` of the original design.
+"""
+function esphs_holdout(d::ARDDesign, name::AbstractString)
+    j = findfirst(==(name), d.known_names)
+    isnothing(j) && error("$name is not a known population of this design")
+    keep = setdiff(1:K_known(d), j)
+    hid = (K_known(d) + 1):K_total(d)
+    ARDDesign(d.n, d.p_known[keep], d.known_names[keep], vcat(name, d.hidden_names),
+              d.cluster, d.region, d.weights, d.position[vcat(keep, j, hid)],
+              d.total_population, d.instrument, d.aux_names)
+end
+function esphs_holdout(x::ARDData, name::AbstractString)
+    d = x.design
+    j = findfirst(==(name), d.known_names)
+    isnothing(j) && error("$name is not a known population of this design")
+    cols = vcat(setdiff(1:K_known(d), j), j, (K_known(d) + 1):n_columns(d))
+    ARDData(x.Y[:, cols], esphs_holdout(d, name))
+end
+
+"""
     esphs_subdesign(n_target; rng) -> ARDDesign
 
 A smaller design for gold-standard comparisons: whole ESPHS clusters,

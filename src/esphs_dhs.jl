@@ -63,9 +63,12 @@ The design carries the clusters, regions, weights (`qweight / 1e6`) and q-number
   …, `sex.workers`, `died`, `civil.servant`, …), as in `load_esphs`. It also
   keeps every raw column, including `qintnum` (interviewer), `qqtype`,
   `qhstrata` and `q302`–`q329`.
+- `probe = true` appends the answers of the named-acquaintance module (section 5) as the
+  auxiliary columns `PROBE_AUX_NAMES`, for the joint model `SeqRecallNSUM(probe = true)`
+  (see [`probe_aux_columns`](@ref)). Needs `version = :meal` or `:standard`.
 """
 function load_esphs_dhs(; version::Symbol = :meal, missing::Symbol = :drop, topcode = nothing,
-                        total_population::Real = 10e6,
+                        total_population::Real = 10e6, probe::Bool = false,
                         datadir::AbstractString = joinpath(_datadir(), "DHS"))
     dir = joinpath(datadir, DHS_INDIVIDUAL)
     isdir(dir) || error("DHS microdata not found at $dir (they are not in git; see CLAUDE.md)")
@@ -104,10 +107,12 @@ function load_esphs_dhs(; version::Symbol = :meal, missing::Symbol = :drop, topc
     end
     isnothing(topcode) || (Y .= min.(Y, topcode))
 
+    aux = probe ? probe_aux_columns(raw; version) : zeros(Int, nrow(raw), 0)
     design = ARDDesign(nrow(raw), kp.size ./ total_population, known_names, ESPHS_HIDDEN,
                        Int.(raw.qcluster), Int.(raw.qhregion), Float64.(raw.qweight) ./ 1e6,
-                       [ESPHS_QNUM[c] for c in cols], total_population, ESPHS_INSTRUMENT)
-    ARDData(Y, design), raw
+                       [ESPHS_QNUM[c] for c in cols], total_population, ESPHS_INSTRUMENT,
+                       probe ? PROBE_AUX_NAMES : String[])
+    ARDData(hcat(Y, aux), design), raw
 end
 
 # ---------------------------------------------------------------------------
@@ -200,4 +205,33 @@ function probe_alters(survey::DataFrame; version::Symbol)
         end
     end
     DataFrame(rows)
+end
+
+"""
+    probe_aux_columns(survey; version) -> Matrix{Int} (n × 11)
+
+The answers of the named-acquaintance module summarised per respondent, in the order of
+`PROBE_AUX_NAMES`: the numbers of named women and men described (0–2 each), the named
+women reported as smokers, and for each behaviour of `PROBE_TARGETS` the "yes" and the
+"don't know" counts among the described people of the relevant sex. Missing answers count
+as "don't know"; a smoking answer that is missing or "don't know" counts as not a smoker.
+Rows follow `survey` (the second return value of `load_esphs_dhs`).
+"""
+function probe_aux_columns(survey::DataFrame; version::Symbol)
+    version in (:meal, :standard) || error("the named-acquaintance module needs version = :meal or :standard")
+    pa = probe_alters(survey; version)
+    A = zeros(Int, nrow(survey), length(PROBE_AUX_NAMES))
+    for r in eachrow(pa)
+        i = r.row
+        fem = r.alter_sex === :female
+        A[i, fem ? 1 : 2] += 1
+        fem && coalesce(r.smoker, false) && (A[i, 3] += 1)
+        for (t, (_, col, sex)) in enumerate(PROBE_TARGETS)
+            (sex === :both || (sex === :female) == fem) || continue
+            st = r[col]
+            st === :yes && (A[i, 2 + 2t] += 1)
+            st in (:dk, :missing) && (A[i, 3 + 2t] += 1)
+        end
+    end
+    A
 end

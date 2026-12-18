@@ -1,0 +1,11 @@
+julia = "1.12.2"
+threads = 32
+commit = "6b2c239"
+time = "2026-12-03T13:55:21.181"
+seed = 777
+
+[config]
+gpu = false
+config = "pc_sweep_M_K4x"
+N_test = 1000
+test_seed = 777

@@ -152,6 +152,89 @@ sbatch slurm/analysis_cpu.sbatch scripts/20_rwanda.jl      # 32 CPUs, USE_GPU=0,
 sbatch slurm/analysis_cpu.sbatch scripts/21_misspec.jl
 ```
 
+## 6. AoAS follow-up runs (added 2026-12-18)
+
+These fill the paper's remaining results: the wider σ_d prior, the decomposition (Figure 5), the
+sensitivity analyses, the two definitions of knowing, the leave-one-out back estimates (Figure 3),
+the posterior predictive checks and the competitors on simulated surveys. Every new config is in
+`config/experiments/*_sd25*.toml`: σ_d ~ U(0.2, 2.5), s_τ ~ U(0, 1.5) for every response-error
+model, and no early stopping. At roughly 2 GPU-hours per member (the first five ESPHS models took
+48 GPU-hours for 25 members), steps 1–3 are about 30 GPU-hours per member slot, so about 150 for
+five members each, and step 4 about 45 GPU-hours with one member per population.
+
+```bash
+P=seqrecall_latent_vis_esphs_sd25          # the primary model
+# 0. The two *_dhs_* configs need the DHS microdata on the cluster: copy data/DHS/ (RWIQ6AFL,
+#    RWHH6AFL) into the checkout. It is gitignored; never commit it.
+# 1. Main models with the wider σ_d prior
+for c in $P seqrecall_latent_esphs_sd25 seqrecall_vis_esphs_sd25 seqrecall_esphs_sd25; do
+    slurm/submit.sh $c --cpu-assess; done
+# 2. Decomposition: the primary model with one component at its nested value
+for s in no_communities no_cluster_degree no_recall_bias no_recall no_switch no_item_cluster no_gap_fatigue; do
+    slurm/submit.sh ${P}_$s --cpu-assess; done
+# 3. Sensitivity and the two definitions of knowing
+for s in vis_x2 vis_pooled dhs_meal dhs_standard; do slurm/submit.sh ${P}_$s --cpu-assess; done
+# 4. Leave-one-out: one virtual config per known population (<base>__loo_<population>, built by
+#    load_experiment; no files needed). One member each to start; command-line --array overrides
+#    the script's, and --cpu-assess keeps it off the assessment job.
+for j in widower nurse.or.doctor male.community.health teacher woman.smoke priest woman.gave.birth \
+         muslim incarcerated man.divorced nsengimana murekatete twahirwa mukandekezi nsabimana \
+         mukamana ndayambaje nyiraneza bizimana nyirahabimana ndagijimana mukandayisenga; do
+    GPU_OPTS="$GPU_OPTS --array=1" slurm/submit.sh ${P}__loo_$j --cpu-assess; done
+# 5. Competitors on the positive controls' 200 test surveys (CPU), then reassess to write competitors.csv
+for c in pc_standard_sub500 pc_sbm_sub500 pc_seqrecall_sub150; do
+    for m in cluster_re concave_heap zheng_od laga_corr; do sbatch $CPU_OPTS slurm/hmc.sbatch $c $m; done; done
+# ...when those finish: for c in pc_standard_sub500 pc_sbm_sub500 pc_seqrecall_sub150; do sbatch $CPU_OPTS slurm/assess_cpu.sbatch $c; done
+```
+
+When the training jobs have finished, run the analyses (GPU or CPU; each takes minutes to an hour):
+
+```bash
+A="sbatch $GPU_OPTS slurm/analysis.sbatch"
+$A scripts/20_rwanda.jl standard_esphs_K4x sbm_esphs clustered_esphs \
+   seqrecall_esphs_sd25 seqrecall_vis_esphs_sd25 seqrecall_latent_esphs_sd25 $P                 # results/rwanda/
+sbatch $GPU_OPTS --export=ALL,RWANDA_OUT=results/rwanda_decomposition slurm/analysis.sbatch scripts/20_rwanda.jl \
+   $P seqrecall_latent_esphs_sd25 seqrecall_vis_esphs_sd25 \
+   ${P}_no_communities ${P}_no_cluster_degree ${P}_no_recall_bias ${P}_no_recall ${P}_no_switch \
+   ${P}_no_item_cluster ${P}_no_gap_fatigue
+sbatch $GPU_OPTS --export=ALL,RWANDA_OUT=results/rwanda_sensitivity slurm/analysis.sbatch scripts/20_rwanda.jl \
+   $P ${P}_vis_x2 ${P}_vis_pooled ${P}_dhs_meal ${P}_dhs_standard
+$A scripts/23_loo.jl $P                                                                         # results/loo/$P/
+$A scripts/24_ppc.jl                                                                            # results/ppc/
+$A scripts/21_misspec.jl                                                                        # optional: with the new configs as args
+```
+
+`20_rwanda.jl` applies each config to the data of
+its own design (`experiment_data`). Back on the workstation, point `ALL_MODELS` in
+`scripts/30_paper_figures.jl` and the config lists in `scripts/31_paper_tables.jl` at the `_sd25`
+names, then rerun both: Figure 5 switches to the full decomposition when
+`results/rwanda_decomposition/` exists, and `fig3_loo` is drawn when the back estimates do.
+
+## 7. Using the visibility data once (added 2026-12-19)
+
+The visibility prior of the main configs (`results/visibility/h_prior.csv`) is computed from the
+Meal arm's own hidden-population responses, which the model then fits again. Two fixes:
+
+- `seqrecall_latent_vis_esphs_sd25_cross_arm`: the same model with the prior estimated from the
+  Standard arm only (`scripts/07_visibility_cross_arm.jl` writes
+  `results/visibility/h_prior_cross_arm.csv`; commit it before submitting). Public file, as now.
+- `seqrecall_latent_probe_esphs_meal_sd25`: the joint model, `SeqRecallNSUM(probe = true)`. The
+  named-acquaintance answers become 11 extra per-respondent columns, h_k ~ U(-6, 2), and the
+  identifying assumption is β_t ~ N(0, 0.7²) (`probe_beta_sd`). Fitted to the DHS Meal arm, so
+  **it needs data/DHS on the cluster** (gitignored; copy it, never commit it). Its prior
+  predictive check is `scripts/08_probe_prior_check.jl` (all 27 statistics covered).
+
+```bash
+slurm/submit.sh seqrecall_latent_vis_esphs_sd25_cross_arm --cpu-assess
+slurm/submit.sh seqrecall_latent_probe_esphs_meal_sd25 --cpu-assess
+# when trained:
+sbatch $GPU_OPTS --export=ALL,RWANDA_OUT=results/rwanda_visibility slurm/analysis.sbatch scripts/20_rwanda.jl \
+   seqrecall_latent_vis_esphs_sd25 seqrecall_latent_vis_esphs_sd25_cross_arm seqrecall_latent_probe_esphs_meal_sd25
+```
+
+About 10 GPU-hours each for five members, as for the other ESPHS configs (the joint model's
+simulator adds one pass over the respondents).
+
 ## Suggested order
 
 1. `pc_standard_sub500 --hmc`: the positive control. If the NBE cannot match

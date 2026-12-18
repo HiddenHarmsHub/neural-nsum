@@ -1,0 +1,8 @@
+julia = "1.12.2"
+threads = 1
+commit = "353fcc5"
+time = "2026-12-04T14:16:29.161"
+seed = "none"
+
+[config]
+configs = "pc_sweep_L,pc_sweep_M,pc_sweep_M_K2x,pc_sweep_M_K4x,pc_sweep_S,pc_sweep_XL"

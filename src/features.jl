@@ -2,7 +2,8 @@
 # batch container that carries both.
 #
 # Each simulated data set has two parts:
-#   X: log(1 + y_ik), with one column per respondent (K_total × n), and
+#   X: log(1 + y_ik), with one column per respondent (K_total × n, plus any
+#      auxiliary columns of the design), and
 #   S: a vector of expert summaries, computed on the CPU at simulation time
 #      (Killworth estimates, zero fractions, item means, heaping, concavity,
 #      residual correlation structure and cluster ICCs).
@@ -39,10 +40,12 @@ struct ExpertConfig
     p_known::Vector{Float64}
     cid::Vector{Int}
     sizes::Vector{Int}
+    Ka::Int                       # auxiliary columns after the ARD items (0 for ARD-only designs)
 end
+ExpertConfig(Kk, Kh, p_known, cid, sizes) = ExpertConfig(Kk, Kh, p_known, cid, sizes, 0)
 function ExpertConfig(design::ARDDesign)
     cid, sizes = cluster_index(design)
-    ExpertConfig(K_known(design), K_hidden(design), design.p_known, cid, sizes)
+    ExpertConfig(K_known(design), K_hidden(design), design.p_known, cid, sizes, K_aux(design))
 end
 
 """Names of the entries of [`expert_summaries`](@ref), in order."""
@@ -52,7 +55,8 @@ function expert_names(c::ExpertConfig)
          ["log_mean_item$k" for k in 1:(c.Kk + c.Kh)],
          ["heap5_ge5", "heap5_ge10", "concavity_slope",
           "resid_cor_mean", "resid_cor_sd", "resid_eig1", "resid_eig2", "resid_eig3",
-          "icc_resid_pooled", "icc_log_degree", "zero_frac_known"])
+          "icc_resid_pooled", "icc_log_degree", "zero_frac_known"],
+         ["log_mean_aux$a" for a in 1:c.Ka])
 end
 summary_dim(c::ExpertConfig) = length(expert_names(c))
 
@@ -85,14 +89,18 @@ SummaryScratch(n::Int, Kk::Int) = SummaryScratch(Matrix{Float64}(undef, n, Kk), 
 """
     expert_summaries(c::ExpertConfig, Y; scratch) -> Vector{Float32}
 
-Set-level summaries of one data set `Y` (n × (K′+K)), in the order of
-[`expert_names`](@ref). Ratios are smoothed, so every entry is finite for any
-data set, including all-zero columns.
+Set-level summaries of one data set `Y` (n × (K′+K), or n × (K′+K+A) with auxiliary
+columns), in the order of [`expert_names`](@ref). Ratios are smoothed, so every entry is
+finite for any data set, including all-zero columns. The ARD summaries use only the K′+K
+ARD columns; each auxiliary column adds its log mean.
 """
-function expert_summaries(c::ExpertConfig, Y::AbstractMatrix{<:Integer};
-                          scratch::SummaryScratch = SummaryScratch(size(Y, 1), c.Kk))
-    n, K = size(Y)
+function expert_summaries(c::ExpertConfig, Yall::AbstractMatrix{<:Integer};
+                          scratch::SummaryScratch = SummaryScratch(size(Yall, 1), c.Kk))
+    n, Kall = size(Yall)
     size(scratch.R) == (n, c.Kk) || error("scratch is for $(size(scratch.R, 1)) × $(size(scratch.R, 2)); need $n × $(c.Kk)")
+    K = c.Kk + c.Kh
+    Kall == K + c.Ka || error("Y has $Kall columns; the design has $K ARD and $(c.Ka) auxiliary columns")
+    Y = view(Yall, :, 1:K)            # the ARD items; the auxiliary columns are summarised at the end
     R, tot, d̂, ld = scratch.R, scratch.tot, scratch.d̂, scratch.ld
     Kk, Kh = c.Kk, c.Kh
     Yk = view(Y, :, 1:Kk)
@@ -176,6 +184,9 @@ function expert_summaries(c::ExpertConfig, Y::AbstractMatrix{<:Integer};
     s = vcat(mean(ld), std(ld), logp̂, zh, lmean,
              h5, h10, slope, mean(off), std(off), ev[1], ev[2], ev[3],
              icc_r, icc_d, count(iszero, Yk) / length(Yk))
+    if c.Ka > 0
+        s = vcat(s, log.(vec(mean(view(Yall, :, (K + 1):Kall); dims = 1)) .+ 0.01))
+    end
     Float32.(ifelse.(isfinite.(s), s, 0.0))
 end
 
@@ -255,7 +266,7 @@ ScratchPool(n::Int, c::ExpertConfig; counts::Bool = false) =
 function _acquire(p::ScratchPool)::_TaskScratch
     lock(p.lock) do
         isempty(p.items) || return pop!(p.items)
-        (SummaryScratch(p.n, p.c.Kk), p.counts ? Matrix{Int}(undef, p.n, p.c.Kk + p.c.Kh) : nothing)
+        (SummaryScratch(p.n, p.c.Kk), p.counts ? Matrix{Int}(undef, p.n, p.c.Kk + p.c.Kh + p.c.Ka) : nothing)
     end
 end
 _release(p::ScratchPool, x::_TaskScratch) = (lock(() -> push!(p.items, x), p.lock); nothing)

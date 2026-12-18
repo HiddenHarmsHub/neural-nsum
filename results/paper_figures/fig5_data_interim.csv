@@ -1,0 +1,13 @@
+component,with,without,population,factor
+"Hidden visibility shift, combined model",seqrecall_latent_vis_esphs,seqrecall_latent_esphs,sex.workers,2.2399357780070077
+"Hidden visibility shift, combined model",seqrecall_latent_vis_esphs,seqrecall_latent_esphs,clients,1.8969837129465679
+"Hidden visibility shift, combined model",seqrecall_latent_vis_esphs,seqrecall_latent_esphs,msm,10.085268112138563
+"Hidden visibility shift, combined model",seqrecall_latent_vis_esphs,seqrecall_latent_esphs,idu,19.057629185387203
+"Hidden visibility shift, response model",seqrecall_vis_esphs,seqrecall_esphs,sex.workers,2.2536220369392566
+"Hidden visibility shift, response model",seqrecall_vis_esphs,seqrecall_esphs,clients,1.9945802830600674
+"Hidden visibility shift, response model",seqrecall_vis_esphs,seqrecall_esphs,msm,10.339335372769813
+"Hidden visibility shift, response model",seqrecall_vis_esphs,seqrecall_esphs,idu,21.316695707466852
+Barrier effects and cluster-level degree,seqrecall_latent_vis_esphs,seqrecall_vis_esphs,sex.workers,0.8804718373423148
+Barrier effects and cluster-level degree,seqrecall_latent_vis_esphs,seqrecall_vis_esphs,clients,0.8734956661595022
+Barrier effects and cluster-level degree,seqrecall_latent_vis_esphs,seqrecall_vis_esphs,msm,1.1026781845567233
+Barrier effects and cluster-level degree,seqrecall_latent_vis_esphs,seqrecall_vis_esphs,idu,0.9417792327806837

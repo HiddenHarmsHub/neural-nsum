@@ -1,0 +1,4 @@
+config,step,members,threads,median_s,min_s
+seqrecall_vis_esphs,hand-crafted summaries,5,8,0.001726296,0.001336517
+seqrecall_vis_esphs,NBE ensemble quantiles,5,8,0.047752917500000006,0.036429145
+seqrecall_vis_esphs,"NPE ensemble, 4000 draws",5,8,0.181657725,0.159277322

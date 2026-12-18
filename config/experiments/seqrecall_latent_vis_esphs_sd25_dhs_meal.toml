@@ -1,0 +1,57 @@
+# AoAS follow-up (2026-12-18). All *_sd25 configs widen the σ_d prior to U(0.2, 2.5), use
+# s_τ ~ U(0, 1.5) for every response-error model and train without early stopping.
+# Two definitions of knowing: the primary model at the DHS Meal design (n = 2395), the pair of
+# the _dhs_standard config. The visibility prior was estimated from the Meal version.
+name = "seqrecall_latent_vis_esphs_sd25_dhs_meal"
+
+[model]
+type = "SeqRecallNSUM"
+community = "latent"   # clustered latent-space community exposure
+stau_max = 1.5         # visibility scatter s_τ ~ U(0, 1.5)
+fast_binomial = true   # faster recall draws (same distribution, new stream); see SeqRecallNSUM
+hidden_shift = "visibility_prior"
+
+[design]
+type = "esphs_dhs"
+version = "meal"
+
+[prior]
+type = "esphs_sim_prior"
+sigma_d = [0.2, 2.5]   # widened from U(0.2, 1.2): the ESPHS posteriors sat at the old bound
+
+[network]
+nested = true          # nested DeepSet: respondents -> clusters -> survey
+weighted = false       # simulators ignore design weights; see src/estimators.jl
+width = 128
+depth = 2
+h1 = 64
+h2 = 64
+summary_dim = 64
+
+[nbe]
+seed = 1000            # member m uses seed + m (initialisation) and seed + 1000m (simulation)
+K = 50000              # data sets per epoch, simulated just in time
+K_val = 2000
+epochs = 100           # cosine-annealed learning rate over this many epochs
+batchsize = 64
+stopping_epochs = 100  # = epochs: early stopping off (noisy validation widened the K4x ensemble)
+learning_rate = 5e-4
+
+[npe]
+enabled = true
+seed = 2000
+dstar = 10
+num_coupling_layers = 6
+K = 50000
+K_val = 2000
+epochs = 60
+batchsize = 64
+stopping_epochs = 60   # = epochs: early stopping off
+learning_rate = 5e-4
+
+[assess]
+seed = 777             # test set: fixed across members, machines and methods
+N_test = 1000
+npe_draws = 1000
+members = 5
+N_hmc = 200

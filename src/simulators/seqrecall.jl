@@ -118,7 +118,12 @@ Every keyword is the prior of one nuisance parameter, drawn once per data set:
 | `sI_dist` | cluster × item reporting effect (logit q and log β scale) | U(0, 0.6) | 0 |
 | `ψ_dist` | visibility slope on log p | U(0, 0.8) | 0 |
 | `sτ_dist` | per-population visibility scatter | U(0, 1) | 0 |
-| `hidden_shift_dist` | extra log-visibility of the hidden populations: one distribution (shared h) or a vector (h_k; then no hidden s_τ scatter). See `visibility_prior()` | Dirac(0) | 0 |
+| `hidden_shift_dist` | extra log-visibility of the hidden populations: one distribution (shared h) or a vector (h_k; then no hidden s_τ scatter, except for entries `Dirac(0)`, which mark known populations held out for back estimates and get the scatter). See `visibility_prior()` | Dirac(0) | 0 |
+
+`gap_fatigue = false` stops the unmodelled items (the death question and the 28 summation
+items before the hidden block, and three items within the known block) from adding c₀ to
+the fatigue state, so fatigue is not extrapolated across the gap to the hidden questions
+(G_k = 0 in the paper's notation). It draws no random numbers, so with γ = 0 it changes nothing.
 
 `community = :latent` adds the clustered latent-space community exposure (see the file
 header); `:none` (the default) leaves it out and draws none of its nuisance values, so the
@@ -132,6 +137,38 @@ random stream is the same as before it existed. Its priors:
 | `ρd_dist` | share of log-degree variance at the cluster level | U(0, 0.25) | 0 |
 
 These are `ClusteredNSUM`'s defaults (its `τ_dist` is `ℓ_dist` here).
+
+`probe = true` gives the joint model: the design must carry the auxiliary columns
+`PROBE_AUX_NAMES` (see `load_esphs_dhs(probe = true)`), and each simulated survey also
+contains the answers of the ESPHS named-acquaintance module (section 5), simulated from the
+same degrees and prevalences. Respondent i describes n_F = min(N_F, 2) named women and
+n_M = min(N_M, 2) named men, with N_F ~ Pois(d_i q_F) and N_M ~ Pois(d_i q_M). Each named
+woman is reported as a smoker with probability π_s. For each behaviour t (selling sex in
+the past 12 months, women; paying for sex in the past 12 months, men; sex with men ever,
+men; injecting drugs ever, both sexes) a described person gets "don't know" with
+probability κ_t and otherwise "yes" with probability
+
+    ν_t = min{1, π_s · c_t · (p_k / p_smoke)^(1 − ω ψ) · exp(β_t)},
+
+where k is the hidden population of t, p_smoke the prevalence of women who smoke (the anchor,
+a known population), c_t converts between the sexes (1 for women, N_F/N_M for men, N_F/N for
+both; census sex ratio 0.93), ω ∈ [0, 1] is the share of the reporting curve that belongs to
+the network rather than to ARD reporting (so ω ψ also acts on the named contacts), and β_t
+is the log of the product of the degree ratio, the selection of best-known contacts and the
+accuracy of direct assessment for t, relative to smoking: the identifying assumption,
+β_t ~ N(0, `probe_beta_sd`²). The module's answers identify p_k up to β_t, and the ARD
+responses then identify the hidden visibility shift h_k, which can take a wide uniform prior.
+In `simulate` the module's nuisance values and answers are drawn after every ARD draw, so
+the ARD columns are the same as with `probe = false` for a given rng (`sample_nuisance`
+draws the module's values last, for `simulate_full`). Its priors:
+
+| keyword | parameter | default prior |
+|---|---|---|
+| `probe_q_dist` | q_F and q_M, share of a network who are women (men) with the card names | logU(10⁻⁴, 0.1) |
+| `probe_smoke_dist` | π_s | U(0, 0.5) |
+| `probe_dk_dist` | κ_t, one per behaviour | U(0, 0.5) |
+| `probe_curve_share_dist` | ω | U(0, 1) |
+| `probe_beta_sd` | sd of β_t (a number) | 0.7 |
 
 `t5`, `t10` are the heaping thresholds (fixed). The defaults are 5 and 10.
 
@@ -168,21 +205,47 @@ Base.@kwdef struct SeqRecallNSUM <: ARDModel
     ℓ_dist::UnivariateDistribution = Uniform(0.3, 2.0)
     σμ_dist::UnivariateDistribution = Uniform(0.5, 2.0)
     ρd_dist::UnivariateDistribution = Uniform(0.0, 0.25)
+    gap_fatigue::Bool = true
+    probe::Bool = false
+    probe_q_dist::UnivariateDistribution = LogUniform(1e-4, 0.1)
+    probe_smoke_dist::UnivariateDistribution = Uniform(0.0, 0.5)
+    probe_dk_dist::UnivariateDistribution = Uniform(0.0, 0.5)
+    probe_curve_share_dist::UnivariateDistribution = Uniform(0.0, 1.0)
+    probe_beta_sd::Float64 = 0.7
 end
-model_name(m::SeqRecallNSUM) = m.community === :none ? "seqrecall" : "seqrecall_" * String(m.community)
+model_name(m::SeqRecallNSUM) = (m.community === :none ? "seqrecall" : "seqrecall_" * String(m.community)) *
+                               (m.probe ? "_probe" : "")
 
 _check(m::SeqRecallNSUM) =
     m.community in (:none, :latent) || error("SeqRecallNSUM: community must be :none or :latent")
+function _check(m::SeqRecallNSUM, design::ARDDesign)
+    _check(m)
+    if m.probe
+        design.aux_names == PROBE_AUX_NAMES ||
+            error("SeqRecallNSUM(probe = true) needs a design with aux_names = PROBE_AUX_NAMES (load_esphs_dhs(probe = true))")
+    else
+        K_aux(design) == 0 || error("the design has auxiliary columns; use SeqRecallNSUM(probe = true)")
+    end
+    nothing
+end
 
 function sample_nuisance(m::SeqRecallNSUM, design::ARDDesign, rng::AbstractRNG)
-    _check(m)
+    η = _sample_nuisance_ard(m, design, rng)
+    m.probe ? merge(η, (; probe = _probe_nuisance(m, rng))) : η
+end
+
+# Every nuisance value except those of the named-acquaintance module.
+function _sample_nuisance_ard(m::SeqRecallNSUM, design::ARDDesign, rng::AbstractRNG)
+    _check(m, design)
     η = _seqrecall_nuisance(m, design, rng)
-    m.community === :none && return η
-    # drawn after the response nuisances, so those keep their values for a given rng
-    a = rand(rng, m.a_dist); ρ_d = rand(rng, m.ρd_dist)
-    (; π, ω, τ, σμ, z, μ) = latent_community(rng, design, m.ℓ_dist, m.σμ_dist)
-    u = randn(rng, length(π))
-    merge(η, (; a, ρ_d, u, π, ω, ℓ = τ, σμ, z, μ))
+    if m.community !== :none
+        # drawn after the response nuisances, so those keep their values for a given rng
+        a = rand(rng, m.a_dist); ρ_d = rand(rng, m.ρd_dist)
+        (; π, ω, τ, σμ, z, μ) = latent_community(rng, design, m.ℓ_dist, m.σμ_dist)
+        u = randn(rng, length(π))
+        η = merge(η, (; a, ρ_d, u, π, ω, ℓ = τ, σμ, z, μ))
+    end
+    η
 end
 
 function _seqrecall_nuisance(m::SeqRecallNSUM, design::ARDDesign, rng::AbstractRNG)
@@ -231,17 +294,19 @@ simulate_full(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple, design::ARDD
     _seqrecall(m, θ, η, design, rng, true; Y)
 
 # `simulate` discards the latents, so skip storing x and the regime indicators
-# (the same draws, in the same order, so the same Y for a given rng)
+# (the same draws, in the same order, so the same Y for a given rng). With `probe = true` the
+# module's nuisance values are drawn after the ARD responses, so the ARD columns are the same
+# as with `probe = false` for a given rng.
 function simulate(m::SeqRecallNSUM, θ::AbstractVector, design::ARDDesign;
                   rng::AbstractRNG = Random.default_rng(), Y::Union{Nothing, Matrix{Int}} = nothing)
-    η = sample_nuisance(m, design, rng)
+    η = _sample_nuisance_ard(m, design, rng)
     first(_seqrecall(m, θ, η, design, rng, false; Y))
 end
 
 function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
                     design::ARDDesign, rng::AbstractRNG, keep_latent::Bool;
                     Y::Union{Nothing, Matrix{Int}} = nothing)
-    _check(m)
+    _check(m, design)
     μd, σd, ph = split_theta(θ)
     length(ph) == K_hidden(design) || error("θ has $(length(ph)) prevalences; design has $(K_hidden(design))")
     p = vcat(design.p_known, ph)
@@ -256,7 +321,7 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
     n = design.n
     qdist = η.κq == Inf ? nothing : Beta(η.mq * η.κq, (1 - η.mq) * η.κq)
 
-    Y = _counts(Y, n, K)
+    Y = _counts(Y, n, n_columns(design))
     X = keep_latent ? Matrix{Int}(undef, n, K) : Matrix{Int}(undef, 0, 0)
     E = keep_latent ? falses(n, K) : falses(0, 0)       # true where the item was enumerated
     A = keep_latent ? zeros(n) : zeros(0); Bv = keep_latent ? zeros(n) : zeros(0)   # α_i, β_i
@@ -281,7 +346,7 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
         lq = log(q[i]) - log1p(-q[i])
         F = 0.0
         for (j, k) in enumerate(order)
-            F += gaps[j] * η.c0
+            m.gap_fatigue && (F += gaps[j] * η.c0)
             x = _rpois(rng, comm ? d[i] * p[k] * τ[k] * r[c, k] : d[i] * p[k] * τ[k])
             keep_latent && (X[i, k] = x)
             logit = α - η.κ * _log1p_int(x) - η.γ * log1p(F)
@@ -300,7 +365,78 @@ function _seqrecall(m::SeqRecallNSUM, θ::AbstractVector, η::NamedTuple,
             Y[i, k] = y
         end
     end
+    if m.probe
+        ηp = haskey(η, :probe) ? η : merge(η, (; probe = _probe_nuisance(m, rng)))
+        _simulate_probe!(Y, rng, ηp, design, p, d)
+    end
     Y, (; d, q, x = X, enumerated = E, τ, α = A, β = Bv, r)
+end
+
+# ---------------------------------------------------------------------------
+# The named-acquaintance module (ESPHS section 5) for the joint model
+# ---------------------------------------------------------------------------
+
+"""
+Auxiliary columns of the joint model, in order: the numbers of named women and men
+described (0–2 each), the named women reported as smokers, and for each behaviour of
+`PROBE_TARGETS` the "yes" and the "don't know" counts among the described people.
+"""
+const PROBE_AUX_NAMES = ["probe_n_women", "probe_n_men", "probe_smoke_yes",
+                         "probe_sex.workers_yes", "probe_sex.workers_dk",
+                         "probe_clients_yes", "probe_clients_dk",
+                         "probe_msm_yes", "probe_msm_dk",
+                         "probe_idu_yes", "probe_idu_dk"]
+"""
+(hidden population, `probe_alters` column, sexes of the described people asked about it).
+The time frames are those of the visibility prior's primary variant.
+"""
+const PROBE_TARGETS = (("sex.workers", :sell_12m, :female), ("clients", :buy_12m, :male),
+                       ("msm", :msm_ever, :male), ("idu", :inject_ever, :both))
+const PROBE_ANCHOR = "woman.smoke"
+const PROBE_SEX_RATIO = 0.93          # N_M / N_F, Rwanda 2012 census (as in scripts/04_visibility_probe.jl)
+
+function _probe_nuisance(m::SeqRecallNSUM, rng::AbstractRNG)
+    qF = rand(rng, m.probe_q_dist); qM = rand(rng, m.probe_q_dist)
+    πs = rand(rng, m.probe_smoke_dist)
+    κ = [rand(rng, m.probe_dk_dist) for _ in PROBE_TARGETS]
+    β = m.probe_beta_sd .* randn(rng, length(PROBE_TARGETS))
+    ω = rand(rng, m.probe_curve_share_dist)
+    (; qF, qM, πs, κ, β, ω)
+end
+
+# The probability ν_t that a described person (not "don't know") is reported as doing t.
+function probe_yes_probabilities(η::NamedTuple, design::ARDDesign, p::AbstractVector)
+    pr = η.probe
+    ja = findfirst(==(PROBE_ANCHOR), design.known_names)
+    isnothing(ja) && error("the joint model needs the anchor $PROBE_ANCHOR among the known populations")
+    shF = 1 / (1 + PROBE_SEX_RATIO)
+    map(enumerate(PROBE_TARGETS)) do (t, (pop, _, sex))
+        jh = findfirst(==(pop), design.hidden_names)
+        isnothing(jh) && error("the joint model needs the hidden population $pop")
+        c = sex === :female ? 1.0 : sex === :male ? shF / (1 - shF) : shF
+        lr = log(p[K_known(design) + jh] / p[ja])
+        min(1.0, pr.πs * c * exp((1 - pr.ω * η.ψ) * lr + pr.β[t]))
+    end
+end
+
+function _simulate_probe!(Y::Matrix{Int}, rng::AbstractRNG, η::NamedTuple, design::ARDDesign,
+                          p::AbstractVector, d::AbstractVector)
+    pr = η.probe
+    ν = probe_yes_probabilities(η, design, p)
+    K = K_total(design)
+    for i in axes(Y, 1)
+        nF = min(_rpois(rng, d[i] * pr.qF), 2)
+        nM = min(_rpois(rng, d[i] * pr.qM), 2)
+        Y[i, K + 1] = nF; Y[i, K + 2] = nM
+        Y[i, K + 3] = _rbinom(rng, nF, pr.πs)
+        for (t, (_, _, sex)) in enumerate(PROBE_TARGETS)
+            nA = sex === :female ? nF : sex === :male ? nM : nF + nM
+            dk = _rbinom(rng, nA, pr.κ[t])
+            Y[i, K + 2 + 2t] = _rbinom(rng, nA - dk, ν[t])
+            Y[i, K + 3 + 2t] = dk
+        end
+    end
+    Y
 end
 
 _draw_shift(rng, d::UnivariateDistribution, design) = fill(rand(rng, d), K_hidden(design))
@@ -308,10 +444,19 @@ function _draw_shift(rng, d::Vector{<:UnivariateDistribution}, design)
     length(d) == K_hidden(design) || error("hidden_shift_dist has $(length(d)) entries; design has $(K_hidden(design)) hidden populations")
     [rand(rng, x) for x in d]
 end
-# a per-population h_k prior already includes the population's own deviation, so the hidden e_k are set to 0
+# a per-population h_k prior already includes the population's own deviation, so the hidden e_k are set to 0.
+# An entry Dirac(0) marks a population that is hidden only for estimation (a known population held out for a
+# leave-one-out back estimate): it keeps h = 0 and gets the known populations' scatter s_τ e_k. Those e_k are
+# drawn after the known ones, so vectors without such entries keep their random stream.
 _visibility_scatter(rng, ::UnivariateDistribution, design) = randn(rng, K_total(design))
-_visibility_scatter(rng, ::Vector{<:UnivariateDistribution}, design) =
-    vcat(randn(rng, K_known(design)), zeros(K_hidden(design)))
+function _visibility_scatter(rng, d::Vector{<:UnivariateDistribution}, design)
+    e = vcat(randn(rng, K_known(design)), zeros(K_hidden(design)))
+    for (k, x) in enumerate(d)
+        _is_zero_shift(x) && (e[K_known(design) + k] = randn(rng))
+    end
+    e
+end
+_is_zero_shift(x) = x isa Dirac && x.value == 0
 
 """
     visibility_prior(path = results/visibility/h_prior.csv; populations = ESPHS_HIDDEN, scale = 1.0)
@@ -320,15 +465,23 @@ _visibility_scatter(rng, ::Vector{<:UnivariateDistribution}, design) =
 The per-population prior h_k ~ Normal(mean, scale · sd) estimated from the DHS
 section 5 probe alters by `scripts/04_visibility_probe.jl`, in the order of
 `populations`. Use it as `SeqRecallNSUM(hidden_shift_dist = visibility_prior())`.
-`scale > 1` widens it, for sensitivity analyses.
+`scale > 1` widens it, for sensitivity analyses. Populations in `pooled` get the
+alternative pooled prior (the sex-worker and client estimates pooled), also a
+sensitivity analysis. With `heldout_zero = true`, a population with no row (a known
+population held out for a back estimate) gets `Dirac(0.0)`: no shift, and the known
+populations' visibility scatter.
 """
 function visibility_prior(path::AbstractString = joinpath(@__DIR__, "..", "..", "results", "visibility", "h_prior.csv");
-                          populations = ESPHS_HIDDEN, scale::Real = 1.0)
+                          populations = ESPHS_HIDDEN, scale::Real = 1.0, pooled = String[], heldout_zero::Bool = false)
     df = CSV.read(path, DataFrame)
     map(populations) do pop
         r = df[df.population .== pop, :]
+        if nrow(r) == 0 && heldout_zero
+            return Dirac(0.0)          # a known population held out for a back estimate
+        end
         nrow(r) == 1 || error("no visibility prior for $pop in $path")
-        Normal(r.prior_mean[1], scale * r.prior_sd[1])
+        pop in pooled ? Normal(r.alt_pooled_mean[1], scale * r.alt_pooled_sd[1]) :
+                        Normal(r.prior_mean[1], scale * r.prior_sd[1])
     end
 end
 

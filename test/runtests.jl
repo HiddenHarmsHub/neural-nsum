@@ -338,6 +338,12 @@ if isdir(joinpath(@__DIR__, "..", "data", "DHS", "RWIQ6AFL"))
         @test vec(mean(hb(pub); dims = 1)) ≈ vec(mean(hb(meal); dims = 1)) atol = 0.002
         @test mean(st.Y) > 1.5 * mean(meal.Y)          # the acquaintance definition gives larger counts
         @test maximum(meal.Y) <= 95                     # the instrument top-codes at 95
+        # the named-acquaintance module as auxiliary columns (joint model)
+        mp, _ = load_esphs_dhs(version = :meal, probe = true)
+        @test mp.design.aux_names == PROBE_AUX_NAMES && mp.Y[:, 1:26] == meal.Y
+        @test vec(sum(aux_block(mp); dims = 1)) == [1429, 1594, 143, 54, 106, 58, 208, 4, 161, 6, 190]
+        ex = load_experiment("seqrecall_latent_probe_esphs_meal_sd25")
+        @test ex.model.probe && ex.design.aux_names == PROBE_AUX_NAMES && experiment_data(ex).Y == mp.Y
     end
 else
     @info "data/DHS not present: skipping the DHS microdata tests"
@@ -363,6 +369,25 @@ end
     sub = esphs_subdesign(500; rng = Xoshiro(1), design = dsg)
     @test sub.n >= 500 && sub.instrument == ESPHS_INSTRUMENT
     @test all(count(==(c), sub.cluster) == count(==(c), dsg.cluster) for c in unique(sub.cluster))
+    # leave-one-out: a known population moved to the first hidden column, keeping its question
+    j = findfirst(==("priest"), dsg.known_names)
+    ho = esphs_holdout(data, "priest")
+    @test (K_known(ho.design), K_hidden(ho.design)) == (21, 5)
+    @test ho.design.hidden_names == vcat("priest", ESPHS_HIDDEN)
+    @test ho.Y[:, 22] == data.Y[:, j] && ho.Y[:, 23:26] == data.Y[:, 23:26]
+    @test ho.design.position[22] == ESPHS_QNUM["priest"] && ho.design.p_known == dsg.p_known[setdiff(1:22, j)]
+    @test sum(last(answer_order(ho.design))) == 32
+    @test esphs_holdout(dsg, "priest").position == ho.design.position
+    @test_throws ErrorException esphs_holdout(dsg, "sex.workers")
+    # a virtual leave-one-out experiment of the primary follow-up config
+    ex = load_experiment("seqrecall_latent_vis_esphs_sd25__loo_priest")
+    @test ex.name == "seqrecall_latent_vis_esphs_sd25__loo_priest"
+    @test ex.design.hidden_names == ho.design.hidden_names && length(ex.prior.p) == 5
+    @test ex.prior.σ_d == Uniform(0.2, 2.5)
+    @test ex.model.hidden_shift_dist[1] == Dirac(0.0) && ex.model.hidden_shift_dist[2] isa Normal
+    @test experiment_data(ex).Y == ho.Y
+    Ysim = simulate_data(ex.model, sample_theta(ex.prior, Xoshiro(9)), ex.design; rng = Xoshiro(10)).Y
+    @test size(Ysim) == (2405, 26)
 end
 
 @testset "estimator forward pass and coverage helpers" begin
@@ -544,6 +569,102 @@ end
     # config: community and the visibility scatter bound
     mm = NeuralNSUM.model_from_config(Dict("type" => "SeqRecallNSUM", "community" => "latent", "stau_max" => 1.5))
     @test mm.community === :latent && mm.sτ_dist == Uniform(0.0, 1.5)
+end
+
+@testset "follow-up configs: fixed parameters, σ_d prior, gap fatigue, held-out visibility" begin
+    # [model.fix] sets Dirac priors, through aliases or field names; unknown names error
+    mf = NeuralNSUM.model_from_config(Dict("type" => "SeqRecallNSUM", "community" => "latent",
+                                           "fix" => Dict("a" => 0.0, "rho_d" => 0, "kappa_q" => Inf, "mq" => 1.0, "sI" => 0.0)))
+    @test mf.a_dist == Dirac(0.0) && mf.ρd_dist == Dirac(0.0) && mf.κq_dist == Dirac(Inf) &&
+          mf.mq_dist == Dirac(1.0) && mf.sI_dist == Dirac(0.0) && mf.ψ_dist == Uniform(0.0, 0.8)
+    @test_throws ErrorException NeuralNSUM.model_from_config(Dict("type" => "SeqRecallNSUM", "fix" => Dict("nonsense" => 1)))
+    # the wider σ_d prior
+    @test esphs_sim_prior(4; sigma_d = (0.2, 2.5)).σ_d == Uniform(0.2, 2.5)
+    @test esphs_sim_prior(4).σ_d == Uniform(0.2, 1.2)
+    d = toy_design(n = 300, p_known = collect(range(0.002, 0.03; length = 6)), K_hidden = 2, cluster_size = 15)
+    θ = [4.0, 0.6, log(0.01), log(0.003)]
+    # gap fatigue off changes nothing when unmodelled items carry no fatigue anyway (γ = 0) ...
+    dg = ARDDesign(d.n, d.p_known, d.known_names, d.hidden_names, d.cluster, d.region, d.weights,
+                   [1, 2, 3, 4, 5, 6, 40, 41], 1e7, vcat(1:6, 10:39, 40:41))
+    g0 = (γ_dist = Dirac(0.0), fast_binomial = true)
+    @test simulate_data(SeqRecallNSUM(; g0...), θ, dg; rng = Xoshiro(1)).Y ==
+          simulate_data(SeqRecallNSUM(; g0..., gap_fatigue = false), θ, dg; rng = Xoshiro(1)).Y
+    # ... and with strong fatigue the 30 unmodelled items before the hidden block make estimation commoner there
+    strong = (γ_dist = Dirac(0.5), c0_dist = Dirac(5.0), α0_dist = Dirac(2.0), sα_dist = Dirac(0.0), fast_binomial = true)
+    η = sample_nuisance(SeqRecallNSUM(; strong...), dg, Xoshiro(2))
+    _, on = simulate_full(SeqRecallNSUM(; strong...), θ, η, dg, Xoshiro(3))
+    _, off = simulate_full(SeqRecallNSUM(; strong..., gap_fatigue = false), θ, η, dg, Xoshiro(3))
+    @test mean(on.enumerated[:, 7:8]) < mean(off.enumerated[:, 7:8])
+    # a Dirac(0) entry in a vector visibility prior gets the known populations' scatter;
+    # vectors without one keep the old stream (hidden e_k = 0, nothing extra drawn)
+    vh = [Dirac(0.0), Normal(-0.8, 0.6)]
+    e = NeuralNSUM._visibility_scatter(Xoshiro(4), vh, d)
+    @test e[K_known(d) + 1] != 0 && e[K_known(d) + 2] == 0
+    @test e[1:K_known(d)] == NeuralNSUM._visibility_scatter(Xoshiro(4), [Normal(), Normal()], d)[1:K_known(d)]
+    r1 = Xoshiro(5); r2 = Xoshiro(5)
+    NeuralNSUM._visibility_scatter(r1, [Normal(), Normal()], d); randn(r2, K_known(d))
+    @test rand(r1) == rand(r2)
+    @test visibility_prior(; populations = ["priest", "sex.workers"], heldout_zero = true)[1] == Dirac(0.0)
+    @test_throws ErrorException visibility_prior(; populations = ["priest"])
+    vp = visibility_prior(; pooled = ["msm", "idu"])
+    @test vp[1] == visibility_prior()[1] && vp[2] != visibility_prior()[2] && vp[2] == vp[3]
+end
+
+@testset "joint model: named-acquaintance module as auxiliary columns" begin
+    d0 = esphs_subdesign(300; rng = Xoshiro(5))
+    d = with_design(d0; aux_names = PROBE_AUX_NAMES)
+    @test K_aux(d) == 11 && n_columns(d) == K_total(d) + 11 && K_total(d) == K_total(d0)
+    hs = [Uniform(-6.0, 2.0) for _ in 1:4]
+    m1 = SeqRecallNSUM(community = :latent, probe = true, hidden_shift_dist = hs, fast_binomial = true)
+    m0 = SeqRecallNSUM(community = :latent, hidden_shift_dist = hs, fast_binomial = true)
+    θ = [4.5, 1.0, log(0.005), log(0.001), log(0.001), log(0.006)]
+    Y1 = simulate(m1, θ, d; rng = Xoshiro(11)); Y0 = simulate(m0, θ, d0; rng = Xoshiro(11))
+    @test size(Y1) == (d.n, 37) && Y1[:, 1:K_total(d)] == Y0        # the module leaves the ARD columns unchanged
+    @test model_name(m1) == "seqrecall_latent_probe"
+    A = Y1[:, (K_total(d) + 1):end]
+    @test all(0 .<= A[:, 1] .<= 2) && all(0 .<= A[:, 2] .<= 2) && all(A[:, 3] .<= A[:, 1])
+    nA = [A[:, 1], A[:, 2], A[:, 2], A[:, 1] .+ A[:, 2]]             # sex workers, clients, MSM, IDU
+    @test all(all(A[:, 2 + 2t] .+ A[:, 3 + 2t] .<= nA[t]) for t in 1:4)
+    @test_throws ErrorException simulate(m0, θ, d; rng = Xoshiro(1))  # an aux design needs probe = true
+    @test_throws ErrorException simulate(m1, θ, d0; rng = Xoshiro(1)) # and probe = true needs the aux columns
+    # simulate_full with an explicit η is reproducible and includes the module's nuisances
+    η = sample_nuisance(m1, d, Xoshiro(2))
+    @test haskey(η, :probe) && length(η.probe.β) == 4
+    @test first(simulate_full(m1, θ, η, d, Xoshiro(3))) == first(simulate_full(m1, θ, η, d, Xoshiro(3)))
+    # the yes probability: closed form at β = 0 and ω = 0, and the simulated yes share
+    p = vcat(d.p_known, exp.(θ[3:end]))
+    ηf = merge(η, (; probe = merge(η.probe, (; β = zeros(4), ω = 0.0, πs = 0.2, qF = 0.05, qM = 0.05, κ = fill(0.1, 4)))))
+    ν = probe_yes_probabilities(ηf, d, p)
+    js = findfirst(==("woman.smoke"), d.known_names)
+    @test ν[1] ≈ 0.2 * p[K_known(d) + 1] / p[js]                    # sex workers: women, same sex as the anchor
+    big = with_design(esphs_design(); aux_names = PROBE_AUX_NAMES)
+    θb = [5.5, 0.5, log(0.02), log(0.01), log(0.01), log(0.02)]
+    ηb = merge(sample_nuisance(m1, big, Xoshiro(4)), (; probe = ηf.probe))
+    pb = vcat(big.p_known, exp.(θb[3:end]))
+    νb = probe_yes_probabilities(ηb, big, pb)
+    Yb = first(simulate_full(m1, θb, ηb, big, Xoshiro(5)))
+    Ab = Yb[:, (K_total(big) + 1):end]
+    asked = sum(Ab[:, 1]) - sum(Ab[:, 5])                            # named women without a don't know
+    share = sum(Ab[:, 4]) / asked
+    @test abs(share - νb[1]) < 4 * sqrt(νb[1] * (1 - νb[1]) / asked)
+    @test abs(sum(Ab[:, 5]) / sum(Ab[:, 1]) - 0.1) < 4 * sqrt(0.09 / sum(Ab[:, 1]))
+    # features: the ARD summaries are unchanged and each auxiliary column adds one
+    ec = ExpertConfig(d); ec0 = ExpertConfig(d0)
+    s1 = expert_summaries(ec, Y1); s0 = expert_summaries(ec0, Y0)
+    @test length(s1) == length(s0) + 11 && s1[1:length(s0)] == s0
+    @test expert_names(ec)[end] == "log_mean_aux11"
+    # the network takes the extra per-respondent inputs
+    prior = esphs_sim_prior(4; sigma_d = (0.2, 2.5))
+    st = pilot_standardisation(m1, d, prior; n = 16)
+    est = build_quantile_estimator(d, prior, st; width = 16, h1 = 8, h2 = 8, summary_dim = 8)
+    Q = posterior_quantiles(est, ARDData(Y1, d), prior)
+    @test size(Q) == (6, length(DEFAULT_PROBS)) && all(diff(Q; dims = 2) .>= 0)
+    # config: the uniform hidden shift and the cross-arm prior
+    mu = NeuralNSUM.model_from_config(Dict("type" => "SeqRecallNSUM", "probe" => true, "hidden_shift" => "uniform",
+                                "h_bounds" => [-5.0, 1.0]))
+    @test mu.probe && mu.hidden_shift_dist == [Uniform(-5.0, 1.0) for _ in 1:4]
+    mc = NeuralNSUM.model_from_config(Dict("type" => "SeqRecallNSUM", "hidden_shift" => "visibility_prior_cross_arm"))
+    @test mc.hidden_shift_dist isa Vector{<:Normal} && mc.hidden_shift_dist != visibility_prior()
 end
 
 @testset "fused simulation and features agree with simulate + ard_batch" begin

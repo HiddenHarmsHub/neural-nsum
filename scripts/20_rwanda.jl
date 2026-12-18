@@ -3,6 +3,7 @@
 # basic NSUM benchmark.
 #
 #   julia --project=. -t 16 scripts/20_rwanda.jl [config ...]
+#   RWANDA_OUT=results/rwanda_decomposition julia ... scripts/20_rwanda.jl <configs>   (other output dir)
 #   (default: standard_esphs_K4x sbm_esphs clustered_esphs seqrecall_esphs seqrecall_vis_esphs
 #    seqrecall_latent_esphs seqrecall_latent_vis_esphs;
 #    configs without trained members are skipped)
@@ -17,7 +18,11 @@
 # the Julia Killworth estimate (weighted, no top-coding), and the likelihood baselines fitted by
 # scripts/22_baselines_esphs.jl (results/rwanda/baselines.csv), if present.
 #
-# Outputs: results/rwanda/{neural_estimates,ood,ood_expert}.csv, forest.png, summary.md.
+# Outputs: results/rwanda/{neural_estimates,ood,ood_expert}.csv, forest.png, summary.md, or the
+# same files under $RWANDA_OUT (relative to the repository root) if it is set, so that the
+# decomposition and sensitivity runs do not overwrite the main results. Each config is applied
+# to the ESPHS responses that match its design (experiment_data): the public file, or the DHS
+# microdata of its version for the *_dhs_* configs (data/DHS must be present).
 
 using NeuralNSUM, Random, Statistics, DataFrames, CSV, Printf
 using CUDA
@@ -28,7 +33,7 @@ USE_GPU && use_cuda!()   # Flux.gpu is a no-op without this (see use_cuda!)
 const N_REF = parse(Int, get(ENV, "N_REF", "1000"))
 const NPE_DRAWS = 4000
 root = normpath(joinpath(@__DIR__, ".."))
-OUT = joinpath(root, "results", "rwanda")
+OUT = joinpath(root, get(ENV, "RWANDA_OUT", joinpath("results", "rwanda")))
 mkpath(OUT)
 configs = isempty(ARGS) ? ["standard_esphs_K4x", "sbm_esphs", "clustered_esphs", "seqrecall_esphs", "seqrecall_vis_esphs",
                             "seqrecall_latent_esphs", "seqrecall_latent_vis_esphs"] : ARGS
@@ -54,15 +59,18 @@ for c in configs
     if !isdir(model_dir(c))
         println("skipping $c (no trained members)"); continue
     end
-    if ex.design.n != data.design.n || ex.design.cluster != data.design.cluster || ex.design.p_known != data.design.p_known
-        println("skipping $c (its design is not the public ESPHS design)"); continue
+    cdata = experiment_data(ex)          # the public file, or the DHS microdata for *_dhs_* designs
+    if ex.design.n != cdata.design.n || ex.design.cluster != cdata.design.cluster || ex.design.p_known != cdata.design.p_known ||
+       ex.design.hidden_names != hidden
+        println("skipping $c (its design does not match its ESPHS data, or has other hidden populations)"); continue
     end
+    cbatch = ard_batch(cdata)
     nbes, npes = load_members(ex)
     names = parameter_names(ex.prior, ex.design)
     d = length(names)
     println("$c: $(length(nbes)) NBE / $(length(npes)) NPE members")
     # NBE
-    Q = posterior_quantiles_batch(nbes, batch, ex.prior; use_gpu = USE_GPU)[:, :, 1]
+    Q = posterior_quantiles_batch(nbes, cbatch, ex.prior; use_gpu = USE_GPU)[:, :, 1]
     function addrow(est, r, q)    # q: quantiles at probs
         isz = r > 2
         tr(x) = isz ? exp(x) * Npop : x
@@ -77,7 +85,7 @@ for c in configs
     end
     # NPE
     if !isempty(npes)
-        dr = posterior_draws(npes, batch, ex.prior, NPE_DRAWS; use_gpu = USE_GPU)[1]
+        dr = posterior_draws(npes, cbatch, ex.prior, NPE_DRAWS; use_gpu = USE_GPU)[1]
         verdict = npe_verdict(c)
         for r in 1:d
             addrow("NPE ($verdict)", r, quantile(dr[r, :], probs))
@@ -89,13 +97,13 @@ for c in configs
     refbatch = ard_batch(Yref, ExpertConfig(ex.design))
     for (m, e) in enumerate(nbes)
         ref = ood_reference(summary_features(e, refbatch; use_gpu = USE_GPU))
-        pct = ood_percentile(ref, vec(summary_features(e, batch; use_gpu = USE_GPU)))
+        pct = ood_percentile(ref, vec(summary_features(e, cbatch; use_gpu = USE_GPU)))
         push!(ood_rows, (config = c, member = m, percentile = pct, flagged = pct > 0.99))
     end
     # expert summaries: two-sided prior-predictive p-values
     enames = expert_names(ExpertConfig(ex.design))
     for (k, nm) in enumerate(enames)
-        v = refbatch.S[k, :]; o = batch.S[k, 1]
+        v = refbatch.S[k, :]; o = cbatch.S[k, 1]
         p = min(1.0, 2 * min((1 + sum(v .>= o)) / (length(v) + 1), (1 + sum(v .<= o)) / (length(v) + 1)))
         push!(oodx_rows, (config = c, summary = nm, observed = o, ref_q025 = quantile(v, 0.025),
                           ref_q975 = quantile(v, 0.975), p = p))

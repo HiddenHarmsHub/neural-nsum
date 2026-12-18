@@ -11,6 +11,11 @@
 #   (b) median ratio of neural to exact 90% interval widths on the same surveys;
 #   (c) NBE 90% interval width for the log prevalences by expected hidden count λ_k, ESPHS design;
 #   (d) coverage minus nominal level at the ESPHS design, one panel per model.
+# Figure 3, adequacy: (a) ESPHS's percentile in each member's learned summary space; (b) the hand-crafted
+#   summaries outside each model's prior predictive range. With leave-one-out results
+#   (scripts/23_loo.jl) also fig3_loo, the back estimates against the published sizes.
+# Figure 5, decomposition: the factor by which each component multiplies the estimated sizes. Interim
+#   version from the nested models already fitted; the full version from results/rwanda_decomposition/.
 # Figure 4, Rwanda sizes: NBE posterior medians with 50% and 95% intervals under each model, with
 #   basic scale-up and the converged likelihood fits to ESPHS. Models that most ensemble members flag
 #   as out of distribution are drawn grey and dashed, labelled with the number of members that flag them.
@@ -21,10 +26,11 @@
 # Inputs:  results/assess/<config>/{hmc_comparison,coverage,binned_coverage}.csv
 #          results/rwanda/{neural_estimates,ood,basic_nsum_estimates,baselines}.csv
 #          results/prior_predictive/summary.csv
-# Outputs: results/paper_figures/fig2_calibration.{pdf,png}, fig4_sizes.{pdf,png},
+# Outputs: results/paper_figures/fig2_calibration.{pdf,png}, fig3_adequacy.{pdf,png}, fig4_sizes.{pdf,png},
+#          fig5_decomposition[_interim].{pdf,png}, fig3_loo.{pdf,png} (when available),
 #          fig_prior_predictive.{pdf,png}, and the plotted numbers as fig2_data.csv, fig4_data.csv
 #          and fig_prior_predictive_data.csv; the supplement's prior predictive tables as
-#          tab_prior_predictive.tex.
+#          tab_prior_predictive.tex. The results tables are written by scripts/31_paper_tables.jl.
 # Figures are sized in points at the AoAS text width (406 pt) and saved with 1 unit = 1 pt, so
 # their text prints at the size set here when included at \textwidth.
 
@@ -347,6 +353,137 @@ rowgap!(f4.layout, 1, 2); rowgap!(f4.layout, 2, 3)
 save(joinpath(OUT, "fig4_sizes.pdf"), f4; pt_per_unit = 1)
 save(joinpath(OUT, "fig4_sizes.png"), f4; px_per_unit = 4)
 write_results(joinpath(OUT, "fig4_data.csv"), fig4)
+
+# =================================================================================================
+# Figure 3: model adequacy. Interim version, from the out-of-distribution check of 20_rwanda.jl:
+#   (a) ESPHS's percentile among 1,000 prior predictive surveys in each ensemble member's learned
+#       summary space (flagged above 0.99);
+#   (b) the hand-crafted summaries whose two-sided prior predictive p-value is below 0.01.
+# When results/loo/<primary>/back_estimates.csv has neural back estimates (scripts/23_loo.jl),
+# fig3_loo is drawn as well: back estimate against published size for each known population.
+# =================================================================================================
+oodx = readres("rwanda", "ood_expert.csv")
+MODELS3 = filter(md -> any(ood.config .== md.cfg) && any(oodx.config .== md.cfg), ALL_MODELS)
+SUMMARY_LABELS = Dict("sd_log1p_dhat" => "S.d. of log degree", "log_mean_item6" => "Mean response, priests",
+                      "heap5_ge10" => "Heaping, 10 or more", "concavity_slope" => "Reporting slope",
+                      "resid_cor_mean" => "Mean correlation", "resid_cor_sd" => "Spread of correlations",
+                      "resid_eig1" => "First eigenvalue", "resid_eig2" => "Second eigenvalue",
+                      "resid_eig3" => "Third eigenvalue", "icc_resid_pooled" => "Cluster correlation",
+                      "icc_log_degree" => "Cluster correlation, degree")
+ext = oodx[in.(oodx.config, Ref([md.cfg for md in MODELS3])) .& (oodx.p .< 0.01), :]
+xsum = sort(unique(ext.summary); by = s -> -count(==(s), ext.summary))          # most often extreme first
+fig3 = DataFrame(panel = String[], model = String[], item = String[], value = Float64[])
+f3 = Figure(size = (406, 150), figure_padding = (2, 6, 2, 2))
+ylab3 = [md.label for md in MODELS3]
+ax3a = Axis(f3[1, 1], title = "(a) Learned summary", yreversed = true, ygridvisible = false,
+            yticks = (1:length(MODELS3), ylab3), limits = ((-0.02, 1.02), (0.4, length(MODELS3) + 0.6)),
+            xticks = ([0, 0.5, 0.99], ["0", "0.5", "0.99"]), xlabel = "Percentile of ESPHS")
+vlines!(ax3a, 0.99, color = INK2, linewidth = 0.6, linestyle = :dash)
+for (i, md) in enumerate(MODELS3)
+    o = ood[ood.config .== md.cfg, :]
+    for (m, r) in enumerate(eachrow(o))
+        y = i + (m - (nrow(o) + 1) / 2) * 0.12                                   # members side by side
+        nbe!(ax3a, [r.percentile], [y], md.col; ms = 4.2)
+        push!(fig3, ("a", md.cfg, "member $m", r.percentile))
+    end
+end
+ax3b = Axis(f3[1, 2], title = "(b) Hand-crafted summaries outside the prior predictive range", yreversed = true,
+            yticks = (1:length(MODELS3), ylab3), xticks = (1:length(xsum), [get(SUMMARY_LABELS, s, s) for s in xsum]),
+            xticklabelrotation = π / 4, xticklabelsize = 6, limits = ((0.5, length(xsum) + 0.5), (0.4, length(MODELS3) + 0.6)),
+            xgridvisible = false, ygridvisible = false)
+hideydecorations!(ax3b)
+for (i, md) in enumerate(MODELS3), (j, s) in enumerate(xsum)
+    r = only(oodx[(oodx.config .== md.cfg) .& (oodx.summary .== s), :])
+    hit = r.p < 0.01
+    poly!(ax3b, Rect2f(j - 0.44, i - 0.42, 0.88, 0.84), color = hit ? md.col : WASH,
+          strokecolor = WHITE, strokewidth = 0.5)
+    push!(fig3, ("b", md.cfg, s, r.p))
+end
+colsize!(f3.layout, 1, Relative(0.3)); colgap!(f3.layout, 6)
+save(joinpath(OUT, "fig3_adequacy.pdf"), f3; pt_per_unit = 1)
+save(joinpath(OUT, "fig3_adequacy.png"), f3; px_per_unit = 4)
+write_results(joinpath(OUT, "fig3_data.csv"), fig3)
+
+const PRIMARY = "seqrecall_latent_vis_esphs_sd25"
+loof = joinpath(RES, "loo", PRIMARY, "back_estimates.csv")
+if isfile(loof) && any(startswith.(readres("loo", PRIMARY, "back_estimates.csv").estimator, "NBE"))
+    loo = readres("loo", PRIMARY, "back_estimates.csv")
+    fl = Figure(size = (406, 190), figure_padding = (2, 6, 2, 2))
+    for (j, (kind, title)) in enumerate([("group", "Groups"), ("first name", "First names")])
+        ax = Axis(fl[1, j], title = title, xscale = log10, yscale = log10, xlabel = "Published size",
+                  ylabel = j == 1 ? "Back estimate" : "", aspect = 1)
+        s = loo[loo.kind .== kind, :]
+        lo, hi = 0.3 * minimum(s.truth), 3 * maximum(s.truth)
+        lines!(ax, [lo, hi], [lo, hi], color = AXISC, linewidth = 0.6)
+        for r in eachrow(s[s.estimator .== "NBE", :])
+            linesegments!(ax, [r.truth, r.truth], [r.q025, r.q975], color = (ALL_MODELS[7].col, 0.5), linewidth = 1.0)
+            nbe!(ax, [r.truth], [r.median], ALL_MODELS[7].col)
+        end
+        b = s[s.estimator .== "basic scale-up", :]
+        exact!(ax, b.truth, b.median)
+    end
+    save(joinpath(OUT, "fig3_loo.pdf"), fl; pt_per_unit = 1)
+    save(joinpath(OUT, "fig3_loo.png"), fl; px_per_unit = 4)
+else
+    println("Figure 3: no neural leave-one-out back estimates for $PRIMARY yet; drew the interim adequacy figure only")
+end
+
+# =================================================================================================
+# Figure 5: what moves the estimates. Each point is the factor by which a component multiplies the
+# NBE median size of a key population: the median under the model with the component over the
+# median under the model without it. Final version: the primary model against each decomposition
+# config (results/rwanda_decomposition/, from 20_rwanda.jl with RWANDA_OUT). Interim version, until
+# then: the pairs of nested models already fitted (results/rwanda/).
+# =================================================================================================
+DECOMP = [("Hidden visibility shift", "seqrecall_latent_esphs_sd25"),          # (component, model without it)
+          ("Barrier effects (a = ρ_d = 0)", "seqrecall_vis_esphs_sd25"),
+          ("Community exposure", PRIMARY * "_no_communities"),
+          ("Cluster-level degree", PRIMARY * "_no_cluster_degree"),
+          ("Recall bias, visibility spread", PRIMARY * "_no_recall_bias"),
+          ("Incomplete recall", PRIMARY * "_no_recall"),
+          ("Counting or estimating, heaping", PRIMARY * "_no_switch"),
+          ("Cluster-by-item reporting", PRIMARY * "_no_item_cluster"),
+          ("Fatigue across the gap", PRIMARY * "_no_gap_fatigue")]
+decf = joinpath(RES, "rwanda_decomposition", "neural_estimates.csv")
+dne = isfile(decf) ? CSV.read(decf, DataFrame) : DataFrame(config = String[])
+if any(dne.config .== PRIMARY)
+    pairs5 = [(lab, PRIMARY, without) for (lab, without) in DECOMP if any(dne.config .== without)]
+    src5 = dne; interim5 = false
+else
+    pairs5 = [("Hidden visibility shift,\ncombined model", "seqrecall_latent_vis_esphs", "seqrecall_latent_esphs"),
+              ("Hidden visibility shift,\nresponse model", "seqrecall_vis_esphs", "seqrecall_esphs"),
+              ("Barrier effects and\ncluster-level degree", "seqrecall_latent_vis_esphs", "seqrecall_vis_esphs")]
+    src5 = ne; interim5 = true
+    println("Figure 5: no decomposition results yet; drew the interim version from the nested models already fitted")
+end
+nbemed(d, cfg, pop) = only(d[(d.config .== cfg) .& (d.estimator .== "NBE") .& (d.parameter .== "log_$pop") .& (d.scale .== "size"), :median])
+fig5 = DataFrame(component = String[], with = String[], without = String[], population = String[], factor = Float64[])
+for (lab, w, wo) in pairs5, (pop, _) in POPS
+    push!(fig5, (replace(lab, "\n" => " "), w, wo, pop, nbemed(src5, w, pop) / nbemed(src5, wo, pop)))
+end
+f5 = Figure(size = (406, 40 + 16 * length(pairs5)), figure_padding = (2, 6, 2, 2))
+xl5 = (min(0.5, 0.7 * minimum(fig5.factor)), max(35.0, 1.4 * maximum(fig5.factor)))
+axs5 = Axis[]
+for (j, (pop, plab)) in enumerate(POPS)
+    ax = Axis(f5[1, j], title = plab, xscale = log10, yreversed = true, ygridvisible = false,
+              yticks = (1:length(pairs5), first.(pairs5)), limits = (xl5, (0.4, length(pairs5) + 0.6)),
+              xticks = ([1, 3, 10], ["1", "3", "10"]))        # inner ticks only, so labels don't meet across panels
+    j > 1 && hideydecorations!(ax)
+    vlines!(ax, 1.0, color = AXISC, linewidth = 0.6)
+    s = fig5[fig5.population .== pop, :]
+    for (i, r) in enumerate(eachrow(s))
+        linesegments!(ax, [1.0, r.factor], [i, i], color = (ALL_MODELS[7].col, 0.5), linewidth = 1.0)
+        nbe!(ax, [r.factor], [i], ALL_MODELS[7].col; ms = 5.0)
+    end
+    push!(axs5, ax)
+end
+colgap!(f5.layout, 5)
+Label(f5[2, 1:4], "Factor by which the component multiplies the estimated size (log scale)", color = INK2,
+      fontsize = 7, tellwidth = false, padding = (0, 0, 0, 0))
+rowgap!(f5.layout, 1, 2)
+save(joinpath(OUT, interim5 ? "fig5_decomposition_interim.pdf" : "fig5_decomposition.pdf"), f5; pt_per_unit = 1)
+save(joinpath(OUT, interim5 ? "fig5_decomposition_interim.png" : "fig5_decomposition.png"), f5; px_per_unit = 4)
+write_results(joinpath(OUT, interim5 ? "fig5_data_interim.csv" : "fig5_data.csv"), fig5)
 
 # =================================================================================================
 # Prior predictive figure

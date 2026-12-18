@@ -1,0 +1,23 @@
+population,kind,estimator,truth,median,q025,q05,q25,q75,q95,q975,log_error,covered50,covered90,covered95
+widower,group,basic scale-up,36147.0,62314.4810693337,NaN,NaN,NaN,NaN,NaN,NaN,0.5445998820942373,false,false,false
+nurse.or.doctor,group,basic scale-up,7806.999999999999,40943.14832276321,NaN,NaN,NaN,NaN,NaN,NaN,1.657163711036245,false,false,false
+male.community.health,group,basic scale-up,22000.0,83486.38248242701,NaN,NaN,NaN,NaN,NaN,NaN,1.333641081156055,false,false,false
+teacher,group,basic scale-up,47745.0,120460.67609651221,NaN,NaN,NaN,NaN,NaN,NaN,0.925449010820207,false,false,false
+woman.smoke,group,basic scale-up,119437.99999999999,99062.13342806321,NaN,NaN,NaN,NaN,NaN,NaN,-0.18705014462759484,false,false,false
+priest,group,basic scale-up,1004.0,10068.968087161466,NaN,NaN,NaN,NaN,NaN,NaN,2.305466206244027,false,false,false
+woman.gave.birth,group,basic scale-up,256164.0,173299.6293647239,NaN,NaN,NaN,NaN,NaN,NaN,-0.3907958063394152,false,false,false
+muslim,group,basic scale-up,195449.0,123403.00461886321,NaN,NaN,NaN,NaN,NaN,NaN,-0.4598440160398004,false,false,false
+incarcerated,group,basic scale-up,68000.0,40771.616079362946,NaN,NaN,NaN,NaN,NaN,NaN,-0.5115215501959635,false,false,false
+man.divorced,group,basic scale-up,50698.0,28029.57435747537,NaN,NaN,NaN,NaN,NaN,NaN,-0.5926262822747272,false,false,false
+nsengimana,first name,basic scale-up,32528.0,37822.60880149613,NaN,NaN,NaN,NaN,NaN,NaN,0.1508057833809009,false,false,false
+murekatete,first name,basic scale-up,30531.0,33491.576606510855,NaN,NaN,NaN,NaN,NaN,NaN,0.092551401753862,false,false,false
+twahirwa,first name,basic scale-up,10420.0,24551.08185769346,NaN,NaN,NaN,NaN,NaN,NaN,0.8570288844675192,false,false,false
+mukandekezi,first name,basic scale-up,10520.0,16972.531867766156,NaN,NaN,NaN,NaN,NaN,NaN,0.47831805749413153,false,false,false
+nsabimana,first name,basic scale-up,48560.0,46969.40812749421,NaN,NaN,NaN,NaN,NaN,NaN,-0.033303647867011045,false,false,false
+mukamana,first name,basic scale-up,51449.0,41570.576041855296,NaN,NaN,NaN,NaN,NaN,NaN,-0.21319841542354445,false,false,false
+ndayambaje,first name,basic scale-up,22724.0,33778.759107560734,NaN,NaN,NaN,NaN,NaN,NaN,0.3964105414795745,false,false,false
+nyiraneza,first name,basic scale-up,21705.0,27818.562788025432,NaN,NaN,NaN,NaN,NaN,NaN,0.24816087530305597,false,false,false
+bizimana,first name,basic scale-up,38497.0,43653.390127852785,NaN,NaN,NaN,NaN,NaN,NaN,0.12570062924930245,false,false,false
+nyirahabimana,first name,basic scale-up,42727.0,27326.981607571906,NaN,NaN,NaN,NaN,NaN,NaN,-0.44695648752574424,false,false,false
+ndagijimana,first name,basic scale-up,37375.0,33171.80932998987,NaN,NaN,NaN,NaN,NaN,NaN,-0.11930163305865049,false,false,false
+mukandayisenga,first name,basic scale-up,35055.0,27159.590716915103,NaN,NaN,NaN,NaN,NaN,NaN,-0.25518802341500185,false,false,false

@@ -1,0 +1,64 @@
+# AoAS follow-up (2026-12-19). The joint model: the combined model plus the ESPHS
+# named-acquaintance module (section 5) as data (SeqRecallNSUM(probe = true); see its
+# docstring). The hidden visibility shift h_k gets a wide uniform prior and is learned from the
+# scale-up and module responses together, so no response is used twice. The identifying
+# assumption moves to beta_t, the log ratio of (degree ratio x selection of best-known contacts x
+# accuracy of direct assessment) for behaviour t to that for smoking: beta_t ~ N(0, probe_beta_sd^2).
+# Fitted to the DHS Meal arm (the module is not in the public file), so it needs data/DHS.
+name = "seqrecall_latent_probe_esphs_meal_sd25"
+
+[model]
+type = "SeqRecallNSUM"
+community = "latent"   # clustered latent-space community exposure
+stau_max = 1.5         # visibility scatter s_τ ~ U(0, 1.5)
+fast_binomial = true
+probe = true           # simulate the named-acquaintance module too
+probe_beta_sd = 0.7    # THE identifying assumption; see the header
+hidden_shift = "uniform"
+h_bounds = [-6.0, 2.0] # h_k ~ U(-6, 2) for each hidden population
+
+[design]
+type = "esphs_dhs"
+version = "meal"
+probe = true
+
+[prior]
+type = "esphs_sim_prior"
+sigma_d = [0.2, 2.5]
+
+[network]
+nested = true          # nested DeepSet: respondents -> clusters -> survey
+weighted = false       # simulators ignore design weights; see src/estimators.jl
+width = 128
+depth = 2
+h1 = 64
+h2 = 64
+summary_dim = 64
+
+[nbe]
+seed = 1000            # member m uses seed + m (initialisation) and seed + 1000m (simulation)
+K = 50000              # data sets per epoch, simulated just in time
+K_val = 2000
+epochs = 100           # cosine-annealed learning rate over this many epochs
+batchsize = 64
+stopping_epochs = 100  # = epochs: early stopping off (noisy validation widened the K4x ensemble)
+learning_rate = 5e-4
+
+[npe]
+enabled = true
+seed = 2000
+dstar = 10
+num_coupling_layers = 6
+K = 50000
+K_val = 2000
+epochs = 60
+batchsize = 64
+stopping_epochs = 60   # = epochs: early stopping off
+learning_rate = 5e-4
+
+[assess]
+seed = 777             # test set: fixed across members, machines and methods
+N_test = 1000
+npe_draws = 1000
+members = 5
+N_hmc = 200
